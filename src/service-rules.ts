@@ -86,7 +86,7 @@ export function nearMisses(
 function ingressFindings(
   ing: Ingress,
   service: Service,
-  secretNames: string[],
+  secretNames: string[] | null,
   push: (f: Finding) => void,
 ): void {
   const label = `ingress "${ing.metadata.name}"`;
@@ -121,7 +121,8 @@ function ingressFindings(
   }
 
   for (const tls of ing.spec.tls ?? []) {
-    if (tls.secretName && !secretNames.includes(tls.secretName)) {
+    // listagem falhou: sem certeza, não acusar secret ausente
+    if (secretNames && tls.secretName && !secretNames.includes(tls.secretName)) {
       push({
         id: "ing-tls-secret",
         severity: "critical",

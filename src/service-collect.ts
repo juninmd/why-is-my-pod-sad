@@ -77,10 +77,13 @@ export async function collectService(service: Service, t: Target): Promise<Servi
       .filter((p) => !matchNames.has(p.metadata.name))
       .map((p) => ({ name: p.metadata.name, labels: p.metadata.labels ?? {} })),
     ingresses: ingressesFor(ingressList.items ?? [], name),
-    secretNames: (secretList ?? "")
-      .split("\n")
-      .map((l) => l.trim().split(/\s+/)[0] ?? "")
-      .filter(Boolean),
+    secretNames:
+      secretList === null
+        ? null
+        : secretList
+            .split("\n")
+            .map((l) => l.trim().split(/\s+/)[0] ?? "")
+            .filter(Boolean),
     events: events.items ?? [],
   };
 }

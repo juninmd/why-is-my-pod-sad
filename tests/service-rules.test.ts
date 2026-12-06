@@ -255,6 +255,12 @@ describe("ingress", () => {
     expect(find(f, "ing-tls-secret")?.severity).toBe("critical");
   });
 
+  test("secrets desconhecidos (listagem falhou) não viram critical", () => {
+    const withTls = ingress({ tls: [{ hosts: ["api.exemplo.com"], secretName: "api-tls" }] });
+    const f = analyzeService({ ...snap({ ...healthy, ingresses: [withTls] }), secretNames: null });
+    expect(find(f, "ing-tls-secret")).toBeUndefined();
+  });
+
   test("secret TLS existente não gera achado", () => {
     const withTls = ingress({ tls: [{ hosts: ["api.exemplo.com"], secretName: "api-tls" }] });
     const f = analyzeService(snap({ ...healthy, ingresses: [withTls], secretNames: ["api-tls"] }));
