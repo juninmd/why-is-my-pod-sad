@@ -64,7 +64,7 @@ export interface ServiceSnapshot {
   otherPods: { name: string; labels: Record<string, string> }[];
   /** ingresses deste namespace que apontam para este Service */
   ingresses: Ingress[];
-  /** secrets existentes no namespace, só os nomes (para checar TLS do Ingress) */
-  secretNames: string[];
+  /** secrets existentes no namespace, só os nomes; null = listagem falhou (desconhecido) */
+  secretNames: string[] | null;
   events: EventLite[];
 }
