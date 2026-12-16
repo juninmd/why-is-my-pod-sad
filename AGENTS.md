@@ -5,7 +5,7 @@ specs, and returns a verdict with the next step. Bun and TypeScript; needs `kube
 
 ## Stack
 
-- Bun runtime, TypeScript (`typescript` ^5.7.3), ESM (`"type": "module"`), `@types/bun`
+- Bun runtime, TypeScript (`typescript` ^7.0.2, native compiler), ESM (`"type": "module"`), `@types/bun`
 - No other runtime dependencies
 
 ## Commands
