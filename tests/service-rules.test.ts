@@ -38,6 +38,7 @@ function snap(over: Partial<ServiceSnapshot> = {}): ServiceSnapshot {
     ingresses: over.ingresses ?? [],
     secretNames: over.secretNames ?? [],
     events: over.events ?? [],
+    ...(over.unavailable ? { unavailable: over.unavailable } : {}),
   };
 }
 
@@ -129,6 +130,27 @@ describe("endpoints", () => {
       snap({ service: service({ selector: {} }), endpointSlices: [slice(2)] }),
     );
     expect(find(f, "svc-no-selector")?.severity).toBe("info");
+  });
+
+  test("listagem de pods que falhou não acusa selector vazio", () => {
+    const f = analyzeService(
+      snap({ service: service(), unavailable: ["pods: Forbidden"] }),
+    );
+    expect(find(f, "svc-selector-empty")).toBeUndefined();
+    expect(find(f, "data-unavailable")?.severity).toBe("warn");
+    expect(find(f, "healthy")).toBeUndefined();
+  });
+
+  test("listagem de EndpointSlices que falhou não acusa réplicas fora do balanceamento", () => {
+    const f = analyzeService(
+      snap({
+        pods: [backendPod("api-1")],
+        unavailable: ["endpointSlices: Forbidden"],
+      }),
+    );
+    expect(find(f, "svc-pods-not-ready")).toBeUndefined();
+    expect(find(f, "svc-partial-endpoints")).toBeUndefined();
+    expect(find(f, "data-unavailable")?.severity).toBe("warn");
   });
 });
 

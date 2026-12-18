@@ -123,6 +123,7 @@ async function fetchEvents(pod: Pod, t: Target, unavailable: string[]): Promise<
   try {
     list = JSON.parse(res.out) as EventList;
   } catch {
+    unavailable.push("eventos: saída do kubectl não é JSON válido");
     return [];
   }
   return (list.items ?? [])

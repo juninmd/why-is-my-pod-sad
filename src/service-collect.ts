@@ -1,9 +1,29 @@
-import { kubectlJson, kubectlSoft, type Target } from "./kubectl.ts";
+import { kubectlJson, kubectlSoft, kubectlTry, type Target } from "./kubectl.ts";
 import type { EndpointSlice, Ingress, Service, ServiceSnapshot } from "./service-types.ts";
 import type { EventLite, Pod } from "./types.ts";
 
 interface List<T> {
   items?: T[];
+}
+
+/** Lists optional data; failure is recorded so the rules never read "empty" as evidence. */
+async function readList<T>(
+  args: string[],
+  t: Target,
+  label: string,
+  unavailable: string[],
+): Promise<T[]> {
+  const res = await kubectlTry([...args, "-o", "json"], t);
+  if ("error" in res) {
+    unavailable.push(`${label}: ${res.error}`);
+    return [];
+  }
+  try {
+    return (JSON.parse(res.out) as List<T>).items ?? [];
+  } catch {
+    unavailable.push(`${label}: saída do kubectl não é JSON válido`);
+    return [];
+  }
 }
 
 const selectorArg = (selector: Record<string, string>) =>
@@ -46,23 +66,25 @@ export async function collectService(service: Service, t: Target): Promise<Servi
   const name = service.metadata.name;
   const selector = service.spec.selector ?? {};
 
-  const [slices, allPods, ingressList, secretList, events] = await Promise.all([
-    kubectlJson<List<EndpointSlice>>(
+  const unavailable: string[] = [];
+  const [slices, pods, ingressList, secretList, events] = await Promise.all([
+    readList<EndpointSlice>(
       ["get", "endpointslices", "-l", `kubernetes.io/service-name=${name}`],
       scoped,
-    ).catch(() => ({ items: [] as EndpointSlice[] })),
-    kubectlJson<List<Pod>>(["get", "pods"], scoped).catch(() => ({ items: [] as Pod[] })),
-    kubectlJson<List<Ingress>>(["get", "ingresses"], scoped).catch(() => ({
-      items: [] as Ingress[],
-    })),
+      "endpointSlices",
+      unavailable,
+    ),
+    readList<Pod>(["get", "pods"], scoped, "pods", unavailable),
+    readList<Ingress>(["get", "ingresses"], scoped, "ingresses", unavailable),
     kubectlSoft(["get", "secrets", "--no-headers"], scoped),
-    kubectlJson<List<EventLite>>(
+    readList<EventLite>(
       ["get", "events", "--field-selector", `involvedObject.name=${name}`],
       scoped,
-    ).catch(() => ({ items: [] as EventLite[] })),
+      "eventos",
+      unavailable,
+    ),
   ]);
 
-  const pods = allPods.items ?? [];
   const keys = Object.keys(selector);
   const matches = keys.length
     ? pods.filter((p) => keys.every((k) => p.metadata.labels?.[k] === selector[k]))
@@ -71,12 +93,12 @@ export async function collectService(service: Service, t: Target): Promise<Servi
 
   return {
     service,
-    endpointSlices: slices.items ?? [],
+    endpointSlices: slices,
     pods: matches,
     otherPods: pods
       .filter((p) => !matchNames.has(p.metadata.name))
       .map((p) => ({ name: p.metadata.name, labels: p.metadata.labels ?? {} })),
-    ingresses: ingressesFor(ingressList.items ?? [], name),
+    ingresses: ingressesFor(ingressList, name),
     secretNames:
       secretList === null
         ? null
@@ -84,7 +106,8 @@ export async function collectService(service: Service, t: Target): Promise<Servi
             .split("\n")
             .map((l) => l.trim().split(/\s+/)[0] ?? "")
             .filter(Boolean),
-    events: events.items ?? [],
+    events,
+    ...(unavailable.length ? { unavailable } : {}),
   };
 }
 

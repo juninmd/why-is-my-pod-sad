@@ -67,4 +67,6 @@ export interface ServiceSnapshot {
   /** secrets existentes no namespace, só os nomes; null = listagem falhou (desconhecido) */
   secretNames: string[] | null;
   events: EventLite[];
+  /** Leituras que o kubectl não conseguiu fazer (RBAC, timeout): ausência não é evidência. */
+  unavailable?: string[];
 }
