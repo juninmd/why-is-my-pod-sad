@@ -186,14 +186,18 @@ async function main(): Promise<number> {
     if ("service" in raw) {
       const findings = analyzeService(raw);
       console.log(
-        args.json ? JSON.stringify({ findings }, null, 2) : renderService(raw, findings),
+        args.json
+          ? JSON.stringify({ findings, snapshot: raw }, null, 2)
+          : renderService(raw, findings),
       );
       if (findings.some((f) => f.severity === "critical")) return 2;
       return findings.some((f) => f.severity === "warn") ? 1 : 0;
     }
     const snap: PodSnapshot = "pod" in raw ? raw : { pod: raw as Pod, events: [], logs: {} };
     const findings = analyze(snap);
-    console.log(args.json ? JSON.stringify({ findings }, null, 2) : render(snap, findings));
+    console.log(
+      args.json ? JSON.stringify({ findings, snapshot: snap }, null, 2) : render(snap, findings),
+    );
     if (findings.some((f) => f.severity === "critical")) return 2;
     return findings.some((f) => f.severity === "warn") ? 1 : 0;
   }

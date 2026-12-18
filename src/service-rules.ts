@@ -170,6 +170,9 @@ export function analyzeService(snap: ServiceSnapshot): Finding[] {
   const selector = service.spec.selector;
   const ports = service.spec.ports ?? [];
   const ready = readyAddresses(endpointSlices);
+  const unavailable = snap.unavailable ?? [];
+  const podsUnknown = unavailable.some((u) => u.startsWith("pods:"));
+  const endpointsUnknown = unavailable.some((u) => u.startsWith("endpointSlices:"));
 
   // ---- ExternalName: não tem selector nem endpoint, e está tudo bem -------
   if (type === "ExternalName") {
@@ -187,18 +190,24 @@ export function analyzeService(snap: ServiceSnapshot): Finding[] {
   if (!selector || !Object.keys(selector).length) {
     push({
       id: "svc-no-selector",
-      severity: ready ? "info" : "critical",
+      severity: ready ? "info" : endpointsUnknown ? "warn" : "critical",
       title: ready
         ? "Service sem selector, com endpoints gerenciados à mão"
-        : "Service não tem selector e nem endpoints manuais",
+        : endpointsUnknown
+          ? "Service sem selector; não foi possível verificar endpoints manuais"
+          : "Service não tem selector e nem endpoints manuais",
       detail: ready
         ? `${ready} endereço(s) vindo de EndpointSlice manual.`
-        : "Sem selector, o Kubernetes não popula endpoint nenhum: o Service aponta para o vazio.",
+        : endpointsUnknown
+          ? "A listagem de EndpointSlices falhou; não dá para afirmar que o Service está vazio."
+          : "Sem selector, o Kubernetes não popula endpoint nenhum: o Service aponta para o vazio.",
       hint: ready
         ? undefined
-        : "Ou declare `spec.selector`, ou crie a EndpointSlice/Endpoints na mão apontando para o destino.",
+        : endpointsUnknown
+          ? "Verifique se existe uma EndpointSlice manual e se o kubectl pode listá-la neste namespace."
+          : "Ou declare `spec.selector`, ou crie a EndpointSlice/Endpoints na mão apontando para o destino.",
     });
-  } else if (!pods.length) {
+  } else if (!podsUnknown && !pods.length) {
     // ---- Selector não bate em ninguém ------------------------------------
     const misses = nearMisses(selector, otherPods);
     push({
@@ -211,7 +220,7 @@ export function analyzeService(snap: ServiceSnapshot): Finding[] {
         : "Nenhum pod do namespace chega perto desse selector. Confira se o Deployment está no namespace certo.",
       evidence: misses,
     });
-  } else if (ready === 0) {
+  } else if (!podsUnknown && ready === 0 && !endpointsUnknown) {
     // ---- Bate em pods, mas nenhum pronto ---------------------------------
     const notReady = pods.filter((p) => !isReady(p));
     push({
@@ -224,7 +233,7 @@ export function analyzeService(snap: ServiceSnapshot): Finding[] {
         (p) => `${p.metadata.name}: ${p.status.phase ?? "?"}${isReady(p) ? " (Ready)" : " (não Ready)"}`,
       ),
     });
-  } else if (ready < pods.length) {
+  } else if (!podsUnknown && ready < pods.length && !endpointsUnknown) {
     push({
       id: "svc-partial-endpoints",
       severity: "warn",
@@ -286,6 +295,17 @@ export function analyzeService(snap: ServiceSnapshot): Finding[] {
 
   // ---- Ingresses apontando para este Service -----------------------------
   for (const ing of ingresses) ingressFindings(ing, service, secretNames, push);
+
+  // ---- Dados que o kubectl não leu --------------------------------------
+  if (unavailable.length) {
+    push({
+      id: "data-unavailable",
+      severity: "warn",
+      title: "Diagnóstico incompleto: o kubectl não leu os dados do Service",
+      detail: unavailable.join("; "),
+      hint: "Um problema pode estar escondido aí. Confira `kubectl auth can-i list pods,endpointslices,ingresses` e a conexão com o cluster.",
+    });
+  }
 
   if (!found.length) {
     push({
