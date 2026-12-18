@@ -29,13 +29,15 @@ com o próximo passo** — não um dump para você interpretar.
 ## Uso
 
 ```bash
-bun install
+bun install --frozen-lockfile
 
 bun run src/index.ts                 # escaneia o namespace: quem está triste?
 bun run src/index.ts api             # diagnostica (aceita prefixo do nome)
 bun run src/index.ts -l app=api      # o pod mais triste que bate no selector
 bun run src/index.ts -A              # varre todos os namespaces
 bun run src/index.ts svc api         # Service + endpoints + Ingress que apontam pra ele
+bun run src/index.ts --from pod.json # analisa um snapshot salvo, sem cluster
+bun run src/index.ts --help          # lista as opções e os exit codes
 ```
 
 Instalando global (`bun link`) vira `wimps`:
@@ -53,10 +55,10 @@ wimps -n apps api
 | `--context <ctx>` | contexto do kubeconfig |
 | `-A, --all-namespaces` | no modo lista, varre tudo |
 | `-l, --selector <sel>` | label selector |
-| `--from <arquivo>` | analisa um `kubectl get pod -o json` salvo — **offline**, sem cluster |
+| `--from <arquivo>` | analisa um JSON salvo (`kubectl get pod -o json` ou snapshot do `--json`) — **offline**, sem cluster |
 | `--tail <n>` | linhas de log por container (padrão 50) |
 | `--no-logs` | pula os logs (mais rápido, menos evidência) |
-| `--json` | saída JSON (`{findings, snapshot}`) |
+| `--json` | saída JSON: `{findings, snapshot}` no diagnóstico; no scan do namespace, a lista de pods tristes |
 
 ### Exit codes
 
@@ -119,6 +121,8 @@ src/collect.ts          resolve o pod e monta o PodSnapshot (pod + events + logs
 src/rules.ts            analyze(snapshot) -> Finding[]          ← pura, sem I/O
 src/service-collect.ts  monta o ServiceSnapshot (svc + slices + pods + ingress + secrets)
 src/service-rules.ts    analyzeService(snapshot) -> Finding[]   ← pura, sem I/O
+src/types.ts            tipos do snapshot de pod e dos achados
+src/service-types.ts    tipos do snapshot de Service
 src/render.ts           Finding[] -> terminal
 src/index.ts            CLI
 ```
@@ -129,8 +133,8 @@ do cluster (`tests/fixtures/real-*.json`, com env e topologia removidos) que gar
 de falso positivo em pod saudável, em pod de Job que completou e em Service com Ingress no ar.
 
 ```bash
-bun test          # 57 testes
-bunx tsc --noEmit
+bun test            # unitários + fixtures (real-*.json e sad-*.json)
+bun run typecheck   # tsc --noEmit
 ```
 
 ## Limitações conhecidas
