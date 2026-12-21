@@ -26,6 +26,8 @@ com o próximo passo** — não um dump para você interpretar.
      → A probe só funciona se a app escutar nessa porta. Alinhe probe e containerPort.
 ```
 
+![wimps diagnosticando um pod em CrashLoopBackOff a partir de um snapshot real](docs/evidence/cli-demo.png)
+
 ## Uso
 
 ```bash
@@ -112,6 +114,29 @@ Pod Ready e o tráfego ainda não chega? O problema está entre o Service e o In
 
 O `svc` puxa sozinho as EndpointSlices, os pods do selector, os Ingresses que citam o Service e
 os nomes de secret do namespace — é uma linha em vez de cinco `kubectl`.
+
+## Guardrails de CI (`juninmd/base-actions@main`)
+
+Os workflows em `.github/workflows/` chamam os reusable workflows centrais do `juninmd/base-actions@main`,
+com permissões mínimas no topo e actions internas sempre por `@main` (nunca por SHA):
+
+| Workflow | Reusable chamado | Gatilhos | Permissões |
+|---|---|---|---|
+| `validate.yml` | `reusable-validate.yml@main` | `pull_request`, `push` em `main` | `contents: read` |
+| `security.yml` | `reusable-security-scan.yml@main` | `push` em `main`, agendamento semanal existente, `workflow_dispatch` | `contents: read` |
+| `sast.yml` | `reusable-sast.yml@main` | `push` em `main`/`master`, `workflow_dispatch` | `contents: read` |
+| `comments-scan.yml` | `reusable-comments-scan.yml@main` | `issue_comment`, `issues`, `pull_request_review`, `pull_request_review_comment`, `workflow_dispatch` | `contents`, `issues`, `pull-requests`: `read` |
+
+- `validate` roda build/lint/test, auditoria de dependências e detecção de segredos no diff do PR; tem
+  `concurrency` com `cancel-in-progress: true` para não acumular runs.
+- `security` varre o histórico git com Gitleaks e TruffleHog; o `cron` semanal pré-existente foi preservado.
+- `sast` roda TruffleHog, Trivy, Semgrep e zizmor no filesystem atual (`.trivyignore` cobre a baseline KSV-0014/KSV-0118).
+- `comments-scan` varre segredos em issues, PRs, reviews e comentários **apenas por eventos + `workflow_dispatch`**,
+  sem adicionar `cron` novo para manter o custo de Actions baixo.
+- O repositório ainda não publica releases nem usa Release Drafter; se passar a usar, o guardrail é
+  `reusable-release-drafter.yml@main` com `contents`/`pull-requests`/`issues: write`.
+
+![Auditoria da frota e validação local dos guardrails de CI](docs/evidence/base-actions-guardrails.png)
 
 ## Arquitetura
 
