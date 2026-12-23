@@ -398,6 +398,20 @@ describe("ciclo de vida", () => {
     );
     expect(find(f, "init-blocked")?.title).toContain("wait-db");
   });
+
+  test("sidecar nativo sem readiness não vira init travado", () => {
+    const f = analyze(
+      snapshot(
+        pod({
+          initContainers: [{ name: "envoy", restartPolicy: "Always" }],
+          initStatuses: [{ name: "envoy", ready: false, started: true, state: { running: { startedAt: "x" } } }],
+          statuses: [{ name: "app", ready: true, state: { running: { startedAt: "x" } } }],
+        }),
+      ),
+    );
+    expect(find(f, "init-blocked")).toBeUndefined();
+    expect(find(f, "sidecar-not-ready")?.title).toContain("envoy");
+  });
 });
 
 describe("ordenação", () => {

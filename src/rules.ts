@@ -253,8 +253,20 @@ export function analyze(snap: PodSnapshot): Finding[] {
       });
     }
 
-    // 4f. init container segurando o pod
-    if (isInit && st.ready === false && !st.state?.terminated && !waiting?.reason) {
+    // 4f. init container segurando o pod. Sidecar nativo (restartPolicy: Always) nunca
+    // termina: não ficar pronto é falha de readiness dele, não "init que não acabou".
+    const sidecar = isInit && spec?.restartPolicy === "Always";
+    if (sidecar && st.ready === false && st.state?.running) {
+      push({
+        id: "sidecar-not-ready",
+        severity: "warn",
+        title: `sidecar "${st.name}" rodando, mas não está pronto`,
+        detail: "Sidecar nativo (init container com restartPolicy: Always) fica rodando junto com o pod; sem ficar pronto, o pod não fica Ready.",
+        hint: "Confira a readinessProbe/startupProbe do sidecar e os logs dele.",
+        evidence: tail(logs[st.name]?.current, 10),
+      });
+    }
+    if (isInit && !sidecar && st.ready === false && !st.state?.terminated && !waiting?.reason) {
       push({
         id: "init-blocked",
         severity: "warn",
