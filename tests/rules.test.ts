@@ -412,6 +412,21 @@ describe("ciclo de vida", () => {
     expect(find(f, "init-blocked")).toBeUndefined();
     expect(find(f, "sidecar-not-ready")?.title).toContain("envoy");
   });
+
+  test("sidecar com evento de readiness fica só com readiness-failing", () => {
+    const f = analyze(
+      snapshot(
+        pod({
+          initContainers: [{ name: "envoy", restartPolicy: "Always" }],
+          initStatuses: [{ name: "envoy", ready: false, started: true, state: { running: { startedAt: "x" } } }],
+          statuses: [{ name: "app", ready: true, state: { running: { startedAt: "x" } } }],
+        }),
+        [event("Unhealthy", "Readiness probe failed: HTTP probe failed with statuscode: 503")],
+      ),
+    );
+    expect(find(f, "sidecar-not-ready")).toBeUndefined();
+    expect(f.filter((x) => x.id === "readiness-failing").length).toBeGreaterThan(0);
+  });
 });
 
 describe("ordenação", () => {

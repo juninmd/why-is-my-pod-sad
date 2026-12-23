@@ -256,7 +256,13 @@ export function analyze(snap: PodSnapshot): Finding[] {
     // 4f. init container segurando o pod. Sidecar nativo (restartPolicy: Always) nunca
     // termina: não ficar pronto é falha de readiness dele, não "init que não acabou".
     const sidecar = isInit && spec?.restartPolicy === "Always";
-    if (sidecar && st.ready === false && st.state?.running) {
+    // Com eventos de readiness reprovando, a regra 4h já explica (e com evidência).
+    const sidecarReadinessEvents = eventsMatching(events, /Unhealthy/).some(
+      (e) =>
+        (e.container === undefined || e.container === st.name) &&
+        /Readiness probe/.test(e.message ?? ""),
+    );
+    if (sidecar && st.ready === false && st.state?.running && !sidecarReadinessEvents) {
       push({
         id: "sidecar-not-ready",
         severity: "warn",
