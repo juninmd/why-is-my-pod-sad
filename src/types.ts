@@ -34,6 +34,8 @@ export interface ContainerSpec {
   livenessProbe?: Probe;
   readinessProbe?: Probe;
   startupProbe?: Probe;
+  /** "Always" num init container = sidecar nativo (K8s 1.28+): roda junto com o pod. */
+  restartPolicy?: string;
 }
 
 export interface ContainerStatus {
