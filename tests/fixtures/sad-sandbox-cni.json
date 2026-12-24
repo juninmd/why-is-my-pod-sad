@@ -1,0 +1,41 @@
+{
+  "pod": {
+    "metadata": {
+      "name": "checkout-6c9f7d8b5-4xk2q",
+      "namespace": "loja",
+      "creationTimestamp": "2026-08-20T22:00:00Z"
+    },
+    "spec": {
+      "nodeName": "junin-worker-2",
+      "containers": [
+        {
+          "name": "api",
+          "image": "ghcr.io/juninmd/checkout:2.1.0",
+          "resources": { "limits": { "memory": "256Mi" }, "requests": { "memory": "128Mi" } }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Pending",
+      "containerStatuses": [
+        {
+          "name": "api",
+          "ready": false,
+          "restartCount": 0,
+          "image": "ghcr.io/juninmd/checkout:2.1.0",
+          "state": { "waiting": { "reason": "ContainerCreating" } }
+        }
+      ]
+    }
+  },
+  "events": [
+    {
+      "type": "Warning",
+      "reason": "FailedCreatePodSandBox",
+      "message": "Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox \"81c7f2a9\": network plugin cni failed to set up pod \"checkout\" network: no IP addresses available in range set: 10.42.0.0/24",
+      "count": 5,
+      "lastTimestamp": "2026-08-20T22:03:00Z"
+    }
+  ],
+  "logs": {}
+}

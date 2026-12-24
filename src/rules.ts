@@ -145,6 +145,38 @@ export function analyze(snap: PodSnapshot): Finding[] {
     });
   }
 
+  // ---- 3b. Sandbox do pod não criado (CNI / runtime) ---------------------
+  // O pod já tem nó, então o scheduler não é o culpado: o kubelet não conseguiu
+  // montar a sandbox (rede/CNI ou runtime). Sem isso o Pending fica sem veredito.
+  const sandboxFails = eventsMatching(events, /^FailedCreatePodSandBox$/);
+  if (sandboxFails.length) {
+    const msg = sandboxFails.map((e) => e.message ?? "").join(" ");
+    let hint =
+      "O kubelet não conseguiu criar a sandbox do pod. Cheque o container runtime e os logs do kubelet no nó.";
+    if (/no IP addresses available|failed to allocate|address.*exhausted|pool.*exhausted/i.test(msg)) {
+      hint =
+        "O CIDR de pods do nó esgotou (sem IP livre). Libere pods, aumente o range ou adicione nós.";
+    } else if (
+      /cni|network plugin|failed to setup network|plugin.*not found|\/opt\/cni\/bin|NetworkPluginNotReady/i.test(
+        msg,
+      )
+    ) {
+      hint =
+        "O CNI do nó falhou (plugin ausente/mal configurado). Confira os pods de CNI e /etc/cni/net.d no nó, e os logs do kubelet.";
+    } else if (/sandbox.*not found|failed to create sandbox|rpc error|failed to start sandbox/i.test(msg)) {
+      hint =
+        "O runtime não criou a sandbox do pod. Verifique containerd/CRI-O no nó (espaço em disco, serviço de pé) e reinicie o kubelet se preciso.";
+    }
+    push({
+      id: "sandbox-failed",
+      severity: "critical",
+      title: "Sandbox do pod não foi criada (CNI ou runtime)",
+      detail: `Fase ${phase}, nó ${pod.spec.nodeName ?? "(nenhum)"}: o kubelet falhou ao criar a sandbox antes de iniciar os containers.`,
+      hint,
+      evidence: sandboxFails.slice(-3).map(eventText),
+    });
+  }
+
   // ---- 4. Per-container problems ----------------------------------------
   for (const st of statuses) {
     const spec = specOf(pod, st.name);
