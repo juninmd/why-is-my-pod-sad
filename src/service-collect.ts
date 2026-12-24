@@ -1,4 +1,5 @@
 import { kubectlJson, kubectlSoft, kubectlTry, type Target } from "./kubectl.ts";
+import { readyAddresses } from "./service-rules.ts";
 import type { EndpointSlice, Ingress, Service, ServiceSnapshot } from "./service-types.ts";
 import type { EventLite, Pod } from "./types.ts";
 
@@ -111,11 +112,79 @@ export async function collectService(service: Service, t: Target): Promise<Servi
   };
 }
 
-/** Serviço "triste": sem endpoint pronto apesar de existir para balancear algo. */
-export function serviceSadness(service: Service, readyEndpoints: number): number {
-  if ((service.spec.type ?? "ClusterIP") === "ExternalName") return 0;
-  if (!service.spec.selector || !Object.keys(service.spec.selector).length) return 0;
-  return readyEndpoints === 0 ? 70 : 0;
+export interface SadService {
+  name: string;
+  namespace: string;
+  type: string;
+  score: number;
+  note: string;
+}
+
+/** Service "triste": sem endpoint pronto, com parte das réplicas fora ou LoadBalancer sem IP. */
+export function serviceSadness(service: Service, slices: EndpointSlice[]): { score: number; note: string } {
+  const type = service.spec.type ?? "ClusterIP";
+  // Sem selector o endpoint é manual (ou não existe, no ExternalName): não há pod a cobrar.
+  if (type === "ExternalName" || !Object.keys(service.spec.selector ?? {}).length) {
+    return { score: 0, note: "" };
+  }
+  const ready = readyAddresses(slices);
+  // Pod em Terminating sai do balanceamento de propósito; não é réplica faltando.
+  const known = readyAddresses(
+    slices.map((s) => ({
+      ...s,
+      endpoints: (s.endpoints ?? [])
+        .filter((e) => !e.conditions?.terminating)
+        .map((e) => ({ ...e, conditions: { ...e.conditions, ready: true } })),
+    })),
+  );
+  if (!ready) {
+    return {
+      score: 70,
+      note: known ? `nenhum endpoint pronto (${known} fora)` : "nenhum endpoint",
+    };
+  }
+  if (ready < known) return { score: 10, note: `${ready} de ${known} endpoints prontos` };
+  if (type === "LoadBalancer" && !service.status?.loadBalancer?.ingress?.length) {
+    return { score: 10, note: "LoadBalancer sem IP externo" };
+  }
+  return { score: 0, note: "" };
+}
+
+/** Só os Services tristes, do pior para o melhor. */
+export function rankServices(services: Service[], slices: EndpointSlice[]): SadService[] {
+  const byService = new Map<string, EndpointSlice[]>();
+  for (const slice of slices) {
+    const owner = slice.metadata.labels?.["kubernetes.io/service-name"];
+    if (!owner) continue;
+    const key = `${slice.metadata.namespace}/${owner}`;
+    byService.set(key, [...(byService.get(key) ?? []), slice]);
+  }
+  return services
+    .map((s) => ({
+      name: s.metadata.name,
+      namespace: s.metadata.namespace,
+      type: s.spec.type ?? "ClusterIP",
+      ...serviceSadness(s, byService.get(`${s.metadata.namespace}/${s.metadata.name}`) ?? []),
+    }))
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+}
+
+export async function scanServices(
+  t: Target,
+  opts: { allNamespaces: boolean; selector?: string },
+): Promise<SadService[]> {
+  const scope = opts.allNamespaces ? ["--all-namespaces"] : [];
+  const target = opts.allNamespaces ? { context: t.context } : t;
+  // As duas leituras são obrigatórias: sem as slices todo Service pareceria sem endpoint.
+  const [services, slices] = await Promise.all([
+    kubectlJson<List<Service>>(
+      ["get", "services", ...scope, ...(opts.selector ? ["-l", opts.selector] : [])],
+      target,
+    ),
+    kubectlJson<List<EndpointSlice>>(["get", "endpointslices", ...scope], target),
+  ]);
+  return rankServices(services.items ?? [], slices.items ?? []);
 }
 
 export { selectorArg };

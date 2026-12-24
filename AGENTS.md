@@ -13,6 +13,7 @@ specs, and returns a verdict with the next step. Bun and TypeScript; needs `kube
 ```bash
 bun install --frozen-lockfile        # install (bun.lock is authoritative)
 bun run src/index.ts [pod]           # scan the namespace, or diagnose one pod
+bun run src/index.ts svc             # scan the namespace for Services with no ready endpoint
 bun run src/index.ts svc <name>      # Service + EndpointSlices + Ingress
 bun test                             # unit and fixture tests
 bun run typecheck                    # tsc --noEmit
