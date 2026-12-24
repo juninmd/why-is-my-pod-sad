@@ -49,14 +49,24 @@ wimps tui -n apps             # outro namespace (-A para todos, --context para o
 | `n` `c` `0` | trocar de namespace, de contexto, ver todos os namespaces |
 | `/` `t` `o` | filtrar (`!palavra` esconde), só os tristes, ordenar por nome |
 | `?` `Esc` `q` | ajuda, voltar, sair |
+| `a` | menu com o que dá para fazer com o objeto sob o cursor |
+| `s` `f` `F` | shell no container; abrir e encerrar port-forward |
+| `R` `U` `S` | reiniciar, voltar para a versão anterior, mudar as réplicas |
+| `e` `Ctrl-D` | editar o YAML no seu editor; apagar |
 
 - A lista se atualiza a cada 3 segundos. Se o cluster para de responder, os dados ficam e o cabeçalho
   diz de quando são.
 - O contexto é fixado na abertura: um `kubectl config use-context` em outra aba não muda o cluster da tela.
 - Os valores de um Secret ficam escondidos no YAML até você apertar `x`.
+- Toda mudança no cluster passa por uma confirmação com contexto, namespace e o comando exato. O que não
+  volta sozinho (apagar um Deployment, escalar para zero) pede o nome digitado.
+- `wimps tui --readonly` desliga o shell e tudo que muda o cluster. O port-forward continua.
+- Os port-forwards são encerrados ao sair e ao trocar de contexto.
 - Pod recém-criado ou saindo aparece como transição (`◌`), não como triste.
 
 ![Diagnóstico de um pod que falha ao subir, com o trecho do log que explica](docs/evidence/tui-diagnostico.png)
+
+![Confirmação antes de reiniciar um Deployment, com contexto, namespace e comando](docs/evidence/tui-confirmar.png)
 
 ## Uso
 
@@ -89,6 +99,7 @@ wimps -n apps api
 | `-l, --selector <sel>` | label selector |
 | `--from <arquivo>` | analisa um JSON salvo (`kubectl get pod -o json` ou snapshot do `--json`) — **offline**, sem cluster |
 | `--tail <n>` | linhas de log por container (padrão 50) |
+| `--readonly` | na TUI, desliga tudo que muda o cluster |
 | `--no-logs` | pula os logs (mais rápido, menos evidência) |
 | `--json` | saída JSON: `{findings, snapshot}` no diagnóstico; no scan do namespace, a lista de pods tristes |
 

@@ -39,6 +39,7 @@ bun run src/index.ts tui             # interactive screen; needs a TTY (exit 3 w
 
 - Text that comes from the cluster goes through `clean` or `cleanDeep` where it enters `src/tui/effects.ts`. The API accepts escape sequences in image names, owner names and termination messages.
 - Object names go to `kubectl` after `--`, and `currentRef` rejects unsafe ones. The API does not validate `involvedObject` of an Event, so a name can be `--all`.
+- Anything that changes the cluster is an `Action` in `src/tui/actions.ts`, runs only through the confirmation in `src/tui/confirm.ts`, and is off under `--readonly`.
 
 ## Gotchas
 
