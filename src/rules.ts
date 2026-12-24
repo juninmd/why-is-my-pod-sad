@@ -1,3 +1,4 @@
+import { runtimeSignalFindings } from "./runtime-signals.ts";
 import type {
   ContainerSpec,
   ContainerStatus,
@@ -401,6 +402,9 @@ export function analyze(snap: PodSnapshot): Finding[] {
       evidence: mountFails.slice(-2).map(eventText),
     });
   }
+
+  // ---- 5b. Sinais de runtime (logs e probes) -----------------------------
+  for (const f of runtimeSignalFindings(snap)) push(f);
 
   // ---- 6. Sem requests/limits (higiene) ---------------------------------
   const noLimits = (pod.spec.containers ?? []).filter(
