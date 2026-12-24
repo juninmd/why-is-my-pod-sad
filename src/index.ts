@@ -213,7 +213,7 @@ async function main(): Promise<number> {
     const snap = await collectService(service, target);
     const findings = analyzeService(snap);
     console.log(
-      args.json ? JSON.stringify({ findings, snapshot: snap }, null, 2) : renderService(snap, findings),
+      args.json ? JSON.stringify({ findings, snapshot: snap }, null, 2) : renderService(snap, findings, args.context),
     );
     if (findings.some((f) => f.severity === "critical")) return 2;
     return findings.some((f) => f.severity === "warn") ? 1 : 0;
@@ -228,7 +228,7 @@ async function main(): Promise<number> {
   if (args.json) {
     console.log(JSON.stringify({ findings, snapshot: snap }, null, 2));
   } else {
-    console.log(render(snap, findings));
+    console.log(render(snap, findings, args.context));
   }
 
   if (findings.some((f) => f.severity === "critical")) return 2;
