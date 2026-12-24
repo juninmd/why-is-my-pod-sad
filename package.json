@@ -6,7 +6,8 @@
   "description": "Diagnóstico de pod do Kubernetes em uma tela só: events + logs + probes + limits viram um veredito.",
   "bin": {
     "wimps": "src/index.ts",
-    "wimps-report": "src/report.ts"
+    "wimps-report": "src/report.ts",
+    "wimps-diff": "src/diff.ts"
   },
   "scripts": {
     "start": "bun run src/index.ts",
