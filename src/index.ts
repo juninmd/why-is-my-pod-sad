@@ -6,14 +6,15 @@ import { analyze } from "./rules.ts";
 import { collectService, resolveService } from "./service-collect.ts";
 import { analyzeService } from "./service-rules.ts";
 import type { ServiceSnapshot } from "./service-types.ts";
-import { runTui } from "./tui/app.ts";
+import { cannotRun, runTui } from "./tui/app.ts";
 import type { Pod, PodSnapshot } from "./types.ts";
 
 const HELP = `
 why-is-my-pod-sad — diagnóstico de pod em uma tela só
 
+  wimps                     num terminal, abre a TUI; em script ou pipe, faz o scan abaixo
   wimps tui                 navega pelo cluster numa tela interativa (? mostra as teclas)
-  wimps                     escaneia o namespace e lista quem está triste
+  wimps scan                escaneia o namespace e lista quem está triste
   wimps <pod>               diagnostica um pod (aceita prefixo do nome)
   wimps -l app=api          diagnostica o pod mais triste que bate no selector
   wimps svc <service>       diagnostica Service + endpoints + Ingress que apontam pra ele
@@ -34,7 +35,7 @@ exit: 0 saudável · 1 só avisos · 2 problema crítico · 3 erro de execução
 `;
 
 interface Args {
-  kind: "pod" | "service" | "tui";
+  kind: "pod" | "service" | "tui" | "scan";
   query?: string;
   namespace?: string;
   context?: string;
@@ -110,7 +111,7 @@ export function parseArgs(argv: string[]): Args {
         // `wimps svc foo` — o primeiro posicional pode ser o tipo do objeto.
         const isKind = a.query === undefined && ["svc", "service"].includes(arg);
         if (isKind) a.kind = "service";
-        else if (a.query === undefined && a.kind === "pod" && arg === "tui") a.kind = "tui";
+        else if (a.query === undefined && a.kind === "pod" && (arg === "tui" || arg === "scan")) a.kind = arg;
         else a.query ??= arg;
         break;
       }
@@ -174,9 +175,10 @@ async function scan(t: Target, args: Args): Promise<number> {
 }
 
 async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
   let args: Args;
   try {
-    args = parseArgs(process.argv.slice(2));
+    args = parseArgs(argv);
   } catch (err) {
     console.error(`${(err as Error).message}\n${HELP}`);
     return 3;
@@ -186,7 +188,9 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  if (args.kind === "tui") return runTui(args);
+  // Só o `wimps` puro, e só com alguém na frente: com qualquer argumento, em pipe ou em CI, o scan e
+  // os exit codes de sempre continuam valendo para quem os usa em script.
+  if (args.kind === "tui" || (!argv.length && !cannotRun())) return runTui(args);
 
   if (args.from) {
     const raw = JSON.parse(await Bun.file(args.from).text()) as
@@ -230,7 +234,7 @@ async function main(): Promise<number> {
     return findings.some((f) => f.severity === "warn") ? 1 : 0;
   }
 
-  if (!args.query && !args.selector) return scan(target, args);
+  if (args.kind === "scan" || (!args.query && !args.selector)) return scan(target, args);
 
   const pod = await resolvePod(args.query, target, args.selector);
   const snap = await collect(pod, target, { tail: args.tail, logs: args.logs });

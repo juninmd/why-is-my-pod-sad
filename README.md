@@ -1,6 +1,6 @@
 # 🩹 why-is-my-pod-sad
 
-Diagnóstico de pod do Kubernetes **em uma tela só**.
+Diagnóstico de pod do Kubernetes **em uma tela só**, e uma TUI para navegar pelo cluster sem decorar `kubectl`.
 
 `kubectl describe` + `kubectl logs --previous` + `kubectl get events` + ler o spec das probes
 é o ritual de sempre. Esta CLI faz os quatro de uma vez, correlaciona, e devolve **um veredito
@@ -30,13 +30,13 @@ com o próximo passo** — não um dump para você interpretar.
 
 ## TUI
 
-`wimps tui` abre o cluster numa tela interativa. Os pods tristes ficam no topo, já com o veredito, e
+`wimps` sem argumentos, num terminal, abre o cluster numa tela interativa. Os pods tristes ficam no topo, já com o veredito, e
 `Enter` traz a causa, o próximo passo e o trecho de log que prova.
 
 ![Lista de pods na TUI: os tristes no topo, com o diagnóstico na própria linha](docs/evidence/tui-lista.png)
 
 ```bash
-wimps tui                     # contexto e namespace atuais
+wimps                         # contexto e namespace atuais
 wimps tui -n apps             # outro namespace (-A para todos, --context para outro cluster)
 ```
 
@@ -68,12 +68,23 @@ wimps tui -n apps             # outro namespace (-A para todos, --context para o
 
 ![Confirmação antes de reiniciar um Deployment, com contexto, namespace e comando](docs/evidence/tui-confirmar.png)
 
+### Quando vale usar, e quando não
+
+O [k9s](https://k9scli.io) é mais completo como painel de Kubernetes: métricas, plugins, temas, vários
+recursos com tela própria. O [sofka](https://crates.io/crates/sofka), feito em Rust, já traz uma tela
+que explica por que um objeto está quebrado. Para administrar cluster o dia todo, eles vão mais longe.
+
+O wimps serve para a pergunta "por que isto está triste?": o veredito aparece já na lista, em português,
+com o próximo passo, e segue a cadeia Service → EndpointSlice → Ingress. As mesmas regras rodam em script,
+com `--json` e exit code, então o que a tela mostra é o que o CI enxerga.
+
 ## Uso
 
 ```bash
 bun install --frozen-lockfile
 
-bun run src/index.ts                 # escaneia o namespace: quem está triste?
+bun run src/index.ts                 # abre a TUI (em pipe ou CI, faz o scan)
+bun run src/index.ts scan            # escaneia o namespace: quem está triste?
 bun run src/index.ts api             # diagnostica (aceita prefixo do nome)
 bun run src/index.ts -l app=api      # o pod mais triste que bate no selector
 bun run src/index.ts -A              # varre todos os namespaces

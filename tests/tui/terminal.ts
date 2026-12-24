@@ -21,6 +21,11 @@ export class TuiProcess {
     });
   }
 
+  /** A mesma CLI, com o mesmo kubectl falso, fora de um terminal. */
+  piped(args: string[]) {
+    return Bun.spawnSync([process.execPath, CLI, ...args], { env: { ...process.env, PATH: `${this.dir}:${process.env.PATH}` } });
+  }
+
   private onData(chunk: string): void {
     this.raw += chunk;
     // A TUI endereça linha a linha: a última escrita de cada uma é o que está na tela.
