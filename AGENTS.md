@@ -16,6 +16,7 @@ bun run src/index.ts [pod]           # scan the namespace, or diagnose one pod
 bun run src/index.ts svc <name>      # Service + EndpointSlices + Ingress
 bun test                             # unit and fixture tests
 bun run typecheck                    # tsc --noEmit
+bun run src/index.ts tui             # interactive screen; needs a TTY (exit 3 without one)
 ```
 
 ## Structure
@@ -25,6 +26,8 @@ bun run typecheck                    # tsc --noEmit
 - `src/rules.ts`, `src/service-rules.ts`: pure `analyze` / `analyzeService` over a snapshot
 - `src/render.ts`: terminal output; `src/index.ts`: CLI entry point
 - `src/types.ts`, `src/service-types.ts`: snapshot and finding types
+- `src/tui/`: `state.ts` (`update(state, message) -> effects`), `view.ts`, `table.ts` and `content.ts` are pure; `effects.ts` calls `kubectl.ts`; `app.ts` owns the terminal
+- `tests/tui/terminal.ts` runs the real CLI in a PTY with a fake `kubectl`
 - `tests/`: unit tests; `tests/fixtures/`: `real-*.json` (sanitized cluster snapshots) and `sad-*.json` (synthetic)
 
 ## Conventions
@@ -33,6 +36,9 @@ bun run typecheck                    # tsc --noEmit
 - Real-cluster fixtures keep env vars and topology removed. Do not add a fixture that carries them.
 - Exit codes are part of the contract: `0` healthy, `1` warnings, `2` critical, `3` execution error.
 - `--json` prints `{findings, snapshot}`; changing that shape is a breaking change.
+
+- Text that comes from the cluster goes through `clean` or `cleanDeep` where it enters `src/tui/effects.ts`. The API accepts escape sequences in image names, owner names and termination messages.
+- Object names go to `kubectl` after `--`, and `currentRef` rejects unsafe ones. The API does not validate `involvedObject` of an Event, so a name can be `--all`.
 
 ## Gotchas
 

@@ -28,6 +28,36 @@ com o próximo passo** — não um dump para você interpretar.
 
 ![wimps diagnosticando um pod em CrashLoopBackOff a partir de um snapshot real](docs/evidence/cli-demo.png)
 
+## TUI
+
+`wimps tui` abre o cluster numa tela interativa. Os pods tristes ficam no topo, já com o veredito, e
+`Enter` traz a causa, o próximo passo e o trecho de log que prova.
+
+![Lista de pods na TUI: os tristes no topo, com o diagnóstico na própria linha](docs/evidence/tui-lista.png)
+
+```bash
+wimps tui                     # contexto e namespace atuais
+wimps tui -n apps             # outro namespace (-A para todos, --context para outro cluster)
+```
+
+| tecla | faz |
+|---|---|
+| `Enter` | diagnóstico do pod ou Service; em Deployment, StatefulSet, Job e nó, os pods dele |
+| `l` `p` | log ao vivo e log da instância anterior, já no container que está com problema |
+| `v` `d` `y` | eventos do objeto, describe e YAML |
+| `1`…`9` `:` | abas dos recursos mais usados; `:` abre qualquer outro, CRD incluído (`:pvc`, `:applications`) |
+| `n` `c` `0` | trocar de namespace, de contexto, ver todos os namespaces |
+| `/` `t` `o` | filtrar (`!palavra` esconde), só os tristes, ordenar por nome |
+| `?` `Esc` `q` | ajuda, voltar, sair |
+
+- A lista se atualiza a cada 3 segundos. Se o cluster para de responder, os dados ficam e o cabeçalho
+  diz de quando são.
+- O contexto é fixado na abertura: um `kubectl config use-context` em outra aba não muda o cluster da tela.
+- Os valores de um Secret ficam escondidos no YAML até você apertar `x`.
+- Pod recém-criado ou saindo aparece como transição (`◌`), não como triste.
+
+![Diagnóstico de um pod que falha ao subir, com o trecho do log que explica](docs/evidence/tui-diagnostico.png)
+
 ## Uso
 
 ```bash
@@ -150,6 +180,11 @@ src/types.ts            tipos do snapshot de pod e dos achados
 src/service-types.ts    tipos do snapshot de Service
 src/render.ts           Finding[] -> terminal
 src/index.ts            CLI
+src/tui/state.ts        estado da TUI e a função que o muda        ← pura, sem I/O
+src/tui/view.ts         estado -> linhas da tela                   ← pura, sem I/O
+src/tui/table.ts        saída do kubectl -> linhas das listas      ← pura, sem I/O
+src/tui/effects.ts      executa o que o estado pediu, via kubectl.ts
+src/tui/app.ts          terminal: teclado, tamanho, desenho
 ```
 
 A regra do projeto: **as regras nunca chamam kubectl**. Todo diagnóstico é uma função pura sobre
@@ -165,6 +200,8 @@ bun run typecheck   # tsc --noEmit
 ## Limitações conhecidas
 
 - NetworkPolicy e DNS ficam de fora: `svc` para no Ingress.
+- A TUI consulta o cluster de 3 em 3 segundos em vez de abrir um watch. Num namespace com milhares de
+  pods, cada consulta baixa a lista inteira.
 - Não busca métricas (`kubectl top`); sugere o comando em vez de adivinhar o pico.
 - Os eventos do Kubernetes expiram (~1h por padrão). Pod quebrado há dias pode não ter mais
   evento — nesse caso o veredito vem só do `status` e dos logs.
