@@ -216,6 +216,23 @@ describe("probe-scheme-mismatch", () => {
     expect(ids(f)).not.toContain("probe-scheme-mismatch");
   });
 
+  test("TLS_CERT_ERROR no evento de probe é ignorado", () => {
+    const f = analyze(
+      snapshot(
+        pod({
+          statuses: [{ name: "app", ready: false }],
+          containers: [{ name: "app", readinessProbe: { httpGet: { port: 8443, scheme: "HTTPS" } } }],
+        }),
+        [
+          probeEvent(
+            'Readiness probe failed: Get "https://10.0.0.7:8443/": TLS_CERT_ERROR',
+          ),
+        ],
+      ),
+    );
+    expect(ids(f)).not.toContain("probe-scheme-mismatch");
+  });
+
   test("scheme do probe que contradiz a mensagem não gera falso positivo", () => {
     const f = analyze(
       snapshot(

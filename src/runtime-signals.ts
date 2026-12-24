@@ -103,7 +103,7 @@ const HTTP_ON_HTTPS =
 const HTTPS_ON_HTTP =
   /server gave http response to https client|first record does not look like a tls handshake/i;
 const TLS_CERT_ERROR =
-  /x509:|certificate|self[- ]signed|unknown authority|tls: failed to verify|remote error: tls/i;
+  /TLS_CERT_ERROR|TLS[_\s-]?CERT[_\s-]?ERROR|x509:|certificate|self[- ]signed|unknown authority|tls: failed to verify|remote error: tls/i;
 
 /** Read the failing probe kind (readiness/liveness/startup) and protocol mismatch from an Unhealthy event. */
 function parseProbeEvent(message: string): SchemeIssue | undefined {
