@@ -56,12 +56,17 @@ describe("sandbox-failed", () => {
     expect(ids(f)).not.toContain("sandbox-failed");
   });
 
-  test("evento de sandbox em pod já Running continua explicando o histórico", () => {
-    const f = analyze(
-      snapshot(pod({ name: "app-1", statuses: [{ name: "app", ready: true }] }), [
-        event("FailedCreatePodSandBox", "no IP addresses available in range set", 1),
-      ]),
-    );
-    expect(find(f, "sandbox-failed")?.severity).toBe("critical");
+  const old = [event("FailedCreatePodSandBox", "no IP addresses available in range set", 1)];
+
+  test("pod que já subiu não é acusado pelo evento de uma tentativa anterior", () => {
+    const running = analyze(snapshot(pod({ statuses: [{ state: { running: {} } }] }), old));
+    expect(running.filter((f) => f.severity !== "info")).toEqual([]);
+    const crashing = pod({ statuses: [{ ready: false, state: { waiting: { reason: "CrashLoopBackOff" } } }] });
+    expect(ids(analyze(snapshot(crashing, old)))[0]).toBe("crashloop");
+  });
+
+  test("ContainerCreating com a sandbox falhando continua crítico", () => {
+    const creating = pendingOnNode([{ name: "app", ready: false, state: { waiting: { reason: "ContainerCreating" } } }]);
+    expect(find(analyze(snapshot(creating, old)), "sandbox-failed")?.severity).toBe("critical");
   });
 });
