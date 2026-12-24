@@ -149,6 +149,7 @@ src/service-rules.ts    analyzeService(snapshot) -> Finding[]   ← pura, sem I/
 src/types.ts            tipos do snapshot de pod e dos achados
 src/service-types.ts    tipos do snapshot de Service
 src/render.ts           Finding[] -> terminal
+src/sanitize.ts         tira sequências de escape do texto que veio do cluster
 src/index.ts            CLI
 ```
 

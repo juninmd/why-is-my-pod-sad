@@ -23,7 +23,7 @@ bun run typecheck                    # tsc --noEmit
 - `src/kubectl.ts`: the only module that spawns `kubectl`
 - `src/collect.ts`, `src/service-collect.ts`: build the pod and Service snapshots through `kubectl.ts`
 - `src/rules.ts`, `src/service-rules.ts`: pure `analyze` / `analyzeService` over a snapshot
-- `src/render.ts`: terminal output; `src/index.ts`: CLI entry point
+- `src/render.ts`: terminal output, through `src/sanitize.ts` (strips escape sequences that logs and events carry); `src/index.ts`: CLI entry point
 - `src/types.ts`, `src/service-types.ts`: snapshot and finding types
 - `tests/`: unit tests; `tests/fixtures/`: `real-*.json` (sanitized cluster snapshots) and `sad-*.json` (synthetic)
 

@@ -1,5 +1,6 @@
 import { readyAddresses } from "./service-rules.ts";
 import type { ServiceSnapshot } from "./service-types.ts";
+import { cleanFinding } from "./sanitize.ts";
 import type { Finding, PodSnapshot, Severity } from "./types.ts";
 
 const useColor = () =>
@@ -36,6 +37,7 @@ function age(iso: string | undefined): string {
 
 export function render(snap: PodSnapshot, findings: Finding[]): string {
   const { pod } = snap;
+  findings = findings.map(cleanFinding);
   const statuses = [
     ...(pod.status.initContainerStatuses ?? []),
     ...(pod.status.containerStatuses ?? []),
@@ -95,6 +97,7 @@ export function render(snap: PodSnapshot, findings: Finding[]): string {
 
 export function renderService(snap: ServiceSnapshot, findings: Finding[]): string {
   const { service } = snap;
+  findings = findings.map(cleanFinding);
   const ready = readyAddresses(snap.endpointSlices);
   const ports = (service.spec.ports ?? [])
     .map((p) => `${p.port}→${p.targetPort ?? p.port}`)
