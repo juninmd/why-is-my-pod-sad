@@ -360,7 +360,8 @@ function helpBox(s: State, help: Extract<Overlay, { type: "help" }>): [string, s
 }
 
 function pickerBox(s: State, picker: Extract<Overlay, { type: "picker" }>): [string, string[]] {
-  const lines = [`${cyan("›")} ${picker.query}${inverse(" ")}`, ""];
+  const menu = picker.purpose === "action";
+  const lines = menu ? [] : [`${cyan("›")} ${picker.query}${inverse(" ")}`, ""];
   if (picker.error) lines.push(...wrap(picker.error, 50).map(red));
   else if (!picker.items) lines.push(dim("lendo…"));
   const items = pickerItems(picker);
@@ -371,7 +372,7 @@ function pickerBox(s: State, picker: Extract<Overlay, { type: "picker" }>): [str
     const text = fit(`${item.current ? "●" : " "} ${item.label}`, 46);
     lines.push(from + i === picker.cursor ? inverse(text) : text);
   }
-  return [picker.title, [...lines, "", dim("Enter escolhe · Esc cancela · digite para filtrar")]];
+  return [picker.title, [...lines, "", dim(menu ? "Enter ou a tecla escolhe · Esc cancela" : "Enter escolhe · Esc cancela · digite para filtrar")]];
 }
 
 /** Caixa centralizada por cima da tela; o que está atrás continua visível dos lados. */

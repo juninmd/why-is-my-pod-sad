@@ -39,7 +39,7 @@ export const ACTIONS: Entry[] = [
   { id: "shell", key: "s", label: "abrir um shell no container", writes: true, on: (k) => k === "pods" },
   { id: "forward", key: "f", label: "port-forward para esta máquina", writes: false, on: (k) => FORWARDABLE.includes(k) },
   { id: "restart", key: "R", label: "reiniciar (rollout restart)", writes: true, on: (k) => ROLLOUT.includes(k) },
-  { id: "undo", key: "U", label: "voltar para a versão anterior (rollout undo)", writes: true, on: (k) => ROLLOUT.includes(k) },
+  { id: "undo", key: "U", label: "voltar versão (rollout undo)", writes: true, on: (k) => ROLLOUT.includes(k) },
   { id: "scale", key: "S", label: "mudar o número de réplicas", writes: true, on: (k) => SCALABLE.includes(k) },
   { id: "edit", key: "e", label: "editar o YAML no seu editor", writes: true, on: (k) => k !== "events" },
   { id: "delete", key: "ctrl-d", label: "apagar", writes: true, on: (k) => k !== "events" },

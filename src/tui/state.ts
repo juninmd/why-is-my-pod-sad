@@ -1153,6 +1153,15 @@ export function pickerItems(overlay: Extract<Overlay, { type: "picker" }>): Pick
 
 function onPickerKey(s: State, key: string): Effect[] {
   const picker = s.overlay as Extract<Overlay, { type: "picker" }>;
+  if (picker.purpose === "action") {
+    // O menu mostra a tecla de cada ação: apertá-la aqui faz o que ela promete, em vez de filtrar.
+    const entry = ACTIONS.find((a) => a.key === key && picker.items?.some((i) => i.value === a.id));
+    if (entry) {
+      s.overlay = undefined;
+      return startAction(s, entry.id, picker.aim);
+    }
+    if (isText(key)) return [];
+  }
   const items = pickerItems(picker);
   const move = { up: -1, down: 1, "ctrl-p": -1, "ctrl-n": 1, pageup: -10, pagedown: 10 }[key];
   if (move) {

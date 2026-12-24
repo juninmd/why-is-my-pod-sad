@@ -121,6 +121,14 @@ describe("o alvo é o de quando a tecla foi apertada", () => {
     expect(press("enter")).toMatchObject([{ type: "shell", args: expect.arrayContaining(["duo", "a"]) }]);
   });
 
+  test("a tecla mostrada no menu dispara a ação dela", () => {
+    deployments();
+    press("a", "R");
+    expect(s.overlay).toMatchObject({ type: "confirm", action: { args: ["rollout", "restart", "--", "deployments/web"] } });
+    press("esc", "a", "x");
+    expect(s.overlay).toMatchObject({ type: "picker", query: "" });
+  });
+
   test("vale também para o menu de ações", () => {
     press("a");
     pods(loose);
