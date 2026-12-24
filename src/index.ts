@@ -26,6 +26,7 @@ opções:
       --from <arquivo>      analisa um \`kubectl get pod -o json\` salvo (offline)
       --tail <n>            linhas de log coletadas por container (padrão 50)
       --no-logs             não busca logs (mais rápido, menos evidência)
+      --readonly            na TUI, desliga tudo que muda o cluster
       --json                saída JSON (findings + snapshot)
   -h, --help
 
@@ -43,6 +44,7 @@ interface Args {
   tail: number;
   logs: boolean;
   json: boolean;
+  readonly: boolean;
   help: boolean;
 }
 
@@ -53,6 +55,7 @@ export function parseArgs(argv: string[]): Args {
     tail: 50,
     logs: true,
     json: false,
+    readonly: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -98,6 +101,9 @@ export function parseArgs(argv: string[]): Args {
         break;
       case "--json":
         a.json = true;
+        break;
+      case "--readonly":
+        a.readonly = true;
         break;
       default: {
         if (arg.startsWith("-")) throw new Error(`opção desconhecida: ${arg}`);

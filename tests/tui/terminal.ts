@@ -41,10 +41,20 @@ export class TuiProcess {
     this.proc.terminal?.write(keys);
   }
 
-  async see(expected: string): Promise<void> {
+  /** Espera o texto aparecer na tela da TUI. */
+  see(expected: string): Promise<void> {
+    return this.until(expected, () => this.text);
+  }
+
+  /** Espera o texto passar pelo terminal, também fora da TUI (um shell, um editor). */
+  output(expected: string): Promise<void> {
+    return this.until(expected, () => this.raw);
+  }
+
+  private async until(expected: string, read: () => string): Promise<void> {
     const deadline = Date.now() + 8000;
-    while (!this.text.includes(expected)) {
-      if (Date.now() > deadline) throw new Error(`não apareceu "${expected}" em:\n${this.text}`);
+    while (!read().includes(expected)) {
+      if (Date.now() > deadline) throw new Error(`não apareceu "${expected}" em:\n${read()}`);
       await Bun.sleep(15);
     }
   }
