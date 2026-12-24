@@ -95,6 +95,43 @@ describe("crlf-shebang", () => {
     );
     expect(ids(f)).not.toContain("crlf-shebang");
   });
+
+  test("CR literal no caminho do interpretador também é detectado", () => {
+    const f = analyze(
+      snapshot(
+        pod({ statuses: [{ name: "app", ready: false }] }),
+        [],
+        {
+          app: {
+            previous: "bash: ./entrypoint.sh: /bin/sh\r: bad interpreter: No such file or directory",
+          },
+        },
+      ),
+    );
+    expect(find(f, "crlf-shebang")?.severity).toBe("critical");
+  });
+
+  test("env sem encontrar interpretador com CR no nome é detectado", () => {
+    const f = analyze(
+      snapshot(
+        pod({ statuses: [{ name: "app", ready: false }] }),
+        [],
+        { app: { previous: "env: 'bash\r': No such file or directory" } },
+      ),
+    );
+    expect(find(f, "crlf-shebang")?.severity).toBe("critical");
+  });
+
+  test("fim de linha CRLF em log comum não dispara crlf-shebang", () => {
+    const f = analyze(
+      snapshot(
+        pod({ statuses: [{ name: "app", ready: true }] }),
+        [],
+        { app: { current: "server listening on :3000\r" } },
+      ),
+    );
+    expect(ids(f)).not.toContain("crlf-shebang");
+  });
 });
 
 describe("probe-scheme-mismatch", () => {
@@ -157,6 +194,40 @@ describe("probe-scheme-mismatch", () => {
           containers: [{ name: "app", readinessProbe: { httpGet: { port: 8443, scheme: "HTTPS" } } }],
         }),
         [probeEvent('Readiness probe failed: Get "https://10.0.0.7:8443/": tls: failed to verify certificate')],
+      ),
+    );
+    expect(ids(f)).not.toContain("probe-scheme-mismatch");
+  });
+
+  test("erro de certificado x509 expirado também é ignorado", () => {
+    const f = analyze(
+      snapshot(
+        pod({
+          statuses: [{ name: "app", ready: false }],
+          containers: [{ name: "app", readinessProbe: { httpGet: { port: 8443, scheme: "HTTPS" } } }],
+        }),
+        [
+          probeEvent(
+            'Readiness probe failed: Get "https://10.0.0.7:8443/": x509: certificate has expired or is not yet valid',
+          ),
+        ],
+      ),
+    );
+    expect(ids(f)).not.toContain("probe-scheme-mismatch");
+  });
+
+  test("scheme do probe que contradiz a mensagem não gera falso positivo", () => {
+    const f = analyze(
+      snapshot(
+        pod({
+          statuses: [{ name: "app", ready: false }],
+          containers: [{ name: "app", livenessProbe: { httpGet: { port: 8443, scheme: "HTTPS" } } }],
+        }),
+        [
+          probeEvent(
+            'Liveness probe failed: Get "http://10.0.0.7:8443/healthz": Client sent an HTTP request to an HTTPS server.',
+          ),
+        ],
       ),
     );
     expect(ids(f)).not.toContain("probe-scheme-mismatch");

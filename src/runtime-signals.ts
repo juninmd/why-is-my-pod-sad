@@ -25,15 +25,35 @@ const logLines = (snap: PodSnapshot, container: string): string[] => {
   const logs = snap.logs[container];
   if (!logs) return [];
   const raw = [logs.previous, logs.current].filter(Boolean).join("\n");
-  return [...new Set(raw.split("\n").map((l) => l.trim()).filter(Boolean))];
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const line of raw.split("\n")) {
+    const key = line.trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    lines.push(line);
+  }
+  return lines;
 };
 
 /** "exec format error" in a container log almost always means the image architecture differs from the node. */
 const EXEC_FORMAT = /exec format error|cannot execute binary file/i;
 
-/** Windows CRLF at the end of a shebang leaves a literal ^M in the interpreter path. */
-const isCrlfShebang = (line: string): boolean =>
-  /bad interpreter/i.test(line) && (line.includes("^M") || line.includes("\r"));
+const hasCrMarker = (line: string): boolean => {
+  const withoutTrailingCr = line.replace(/\r+$/, "");
+  return (
+    withoutTrailingCr.includes("\r") ||
+    line.includes("^M") ||
+    line.includes("\\r")
+  );
+};
+
+/** CRLF in the shebang leaves a carriage return in the interpreter path (`/bin/sh^M`, `'bash\r'`). */
+const isCrlfShebang = (line: string): boolean => {
+  if (!hasCrMarker(line)) return false;
+  if (/bad interpreter/i.test(line)) return true;
+  return /env:[\s\S]*no such file or directory/i.test(line);
+};
 
 function logFindings(snap: PodSnapshot): Finding[] {
   const found: Finding[] = [];
@@ -82,11 +102,14 @@ const HTTP_ON_HTTPS =
   /client sent an http request to an https server|plain http request was sent to https port|speaking plain http to an ssl-enabled server port/i;
 const HTTPS_ON_HTTP =
   /server gave http response to https client|first record does not look like a tls handshake/i;
+const TLS_CERT_ERROR =
+  /x509:|certificate|self[- ]signed|unknown authority|tls: failed to verify|remote error: tls/i;
 
 /** Read the failing probe kind (readiness/liveness/startup) and protocol mismatch from an Unhealthy event. */
 function parseProbeEvent(message: string): SchemeIssue | undefined {
   const kind = /(readiness|liveness|startup) probe failed/i.exec(message)?.[1]?.toLowerCase();
   if (!kind) return undefined;
+  if (TLS_CERT_ERROR.test(message)) return undefined;
   const key = `${kind}Probe` as SchemeIssue["key"];
   if (HTTP_ON_HTTPS.test(message)) return { key, direction: "http-on-https" };
   if (HTTPS_ON_HTTP.test(message)) return { key, direction: "https-on-http" };
@@ -112,9 +135,13 @@ function probeSchemeFindings(snap: PodSnapshot): Finding[] {
   for (const { issue, container, events: matched } of groups.values()) {
     const spec = allContainers(pod).find((c) => c.name === container);
     const probe = spec?.[issue.key];
+    const probeScheme = probe?.httpGet
+      ? (probe.httpGet.scheme ?? "HTTP").toUpperCase()
+      : undefined;
     const port = probe?.httpGet?.port ?? probe?.tcpSocket?.port ?? "?";
     const label = `container "${container}"`;
     if (issue.direction === "http-on-https") {
+      if (probeScheme && probeScheme !== "HTTP") continue;
       found.push({
         id: "probe-scheme-mismatch",
         severity: "critical",
@@ -124,6 +151,7 @@ function probeSchemeFindings(snap: PodSnapshot): Finding[] {
         evidence: matched.slice(-2).map(eventText),
       });
     } else {
+      if (probeScheme && probeScheme !== "HTTPS") continue;
       found.push({
         id: "probe-scheme-mismatch",
         severity: "critical",
