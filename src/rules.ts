@@ -149,7 +149,12 @@ export function analyze(snap: PodSnapshot): Finding[] {
   // ---- 3b. Sandbox do pod não criado (CNI / runtime) ---------------------
   // O pod já tem nó, então o scheduler não é o culpado: o kubelet não conseguiu
   // montar a sandbox (rede/CNI ou runtime). Sem isso o Pending fica sem veredito.
-  const sandboxFails = eventsMatching(events, /^FailedCreatePodSandBox$/);
+  // Container rodando, baixando imagem ou em backoff só existe dentro de uma sandbox: ela subiu, e o
+  // evento (que dura ~1h) é de uma tentativa anterior.
+  const hasSandbox = statuses.some(
+    (s) => s.state?.running || !["ContainerCreating", "PodInitializing", undefined].includes(s.state?.waiting?.reason),
+  );
+  const sandboxFails = hasSandbox ? [] : eventsMatching(events, /^FailedCreatePodSandBox$/);
   if (sandboxFails.length) {
     const msg = sandboxFails.map((e) => e.message ?? "").join(" ");
     let hint =
