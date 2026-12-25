@@ -6,11 +6,13 @@ import { analyze } from "./rules.ts";
 import { collectService, resolveService } from "./service-collect.ts";
 import { analyzeService } from "./service-rules.ts";
 import type { ServiceSnapshot } from "./service-types.ts";
+import { runTui } from "./tui/app.ts";
 import type { Pod, PodSnapshot } from "./types.ts";
 
 const HELP = `
 why-is-my-pod-sad — diagnóstico de pod em uma tela só
 
+  wimps tui                 navega pelo cluster numa tela interativa (? mostra as teclas)
   wimps                     escaneia o namespace e lista quem está triste
   wimps <pod>               diagnostica um pod (aceita prefixo do nome)
   wimps -l app=api          diagnostica o pod mais triste que bate no selector
@@ -31,7 +33,7 @@ exit: 0 saudável · 1 só avisos · 2 problema crítico · 3 erro de execução
 `;
 
 interface Args {
-  kind: "pod" | "service";
+  kind: "pod" | "service" | "tui";
   query?: string;
   namespace?: string;
   context?: string;
@@ -102,6 +104,7 @@ export function parseArgs(argv: string[]): Args {
         // `wimps svc foo` — o primeiro posicional pode ser o tipo do objeto.
         const isKind = a.query === undefined && ["svc", "service"].includes(arg);
         if (isKind) a.kind = "service";
+        else if (a.query === undefined && a.kind === "pod" && arg === "tui") a.kind = "tui";
         else a.query ??= arg;
         break;
       }
@@ -176,6 +179,8 @@ async function main(): Promise<number> {
     console.log(HELP);
     return 0;
   }
+
+  if (args.kind === "tui") return runTui(args);
 
   if (args.from) {
     const raw = JSON.parse(await Bun.file(args.from).text()) as

@@ -7,6 +7,8 @@ export class KubectlError extends Error {
   constructor(
     message: string,
     readonly stderr: string,
+    /** O que saiu antes da falha: `api-resources` falha no fim, com quase tudo já listado. */
+    readonly stdout = "",
   ) {
     super(message);
   }
@@ -16,7 +18,11 @@ export class KubectlError extends Error {
 const REQUEST_TIMEOUT_S = 15;
 
 function baseArgs(t: Target): string[] {
-  const args: string[] = [`--request-timeout=${REQUEST_TIMEOUT_S}s`];
+  return [`--request-timeout=${REQUEST_TIMEOUT_S}s`, ...scopeArgs(t)];
+}
+
+function scopeArgs(t: Target): string[] {
+  const args: string[] = [];
   if (t.context) args.push("--context", t.context);
   if (t.namespace) args.push("-n", t.namespace);
   return args;
@@ -33,25 +39,21 @@ export async function kubectl(args: string[], t: Target = {}): Promise<string> {
     if (code === "ENOENT") throw new KubectlError("kubectl não encontrado no PATH", "");
     throw new KubectlError(`não foi possível executar kubectl: ${(e as Error).message}`, "");
   }
-  let timedOut = false;
+  // Vale o prazo, e não o fim dos pipes: um plugin de credencial (aws, gke, oidc) herda o stderr e
+  // o mantém aberto depois que o kubectl morre.
+  const late = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
-    timedOut = true;
     proc.kill("SIGKILL");
-  }, (REQUEST_TIMEOUT_S + 5) * 1000);
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  clearTimeout(timer);
-  if (timedOut) {
-    throw new KubectlError(
-      `kubectl demorou mais de ${REQUEST_TIMEOUT_S}s (cluster inalcançável?)`,
-      stderr.trim(),
+    late.reject(
+      new KubectlError(`kubectl demorou mais de ${REQUEST_TIMEOUT_S}s (cluster inalcançável?)`, ""),
     );
-  }
+  }, (REQUEST_TIMEOUT_S + 5) * 1000);
+  const [stdout, stderr, code] = await Promise.race([
+    Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]),
+    late.promise,
+  ]).finally(() => clearTimeout(timer));
   if (code !== 0) {
-    throw new KubectlError(`kubectl ${full.join(" ")} falhou (exit ${code})`, stderr.trim());
+    throw new KubectlError(`kubectl ${full.join(" ")} falhou (exit ${code})`, stderr.trim(), stdout);
   }
   return stdout;
 }
@@ -89,4 +91,60 @@ export async function currentNamespace(context?: string): Promise<string> {
     ...(context ? ["--context", context] : []),
   ]);
   return out?.trim() || "default";
+}
+
+/** Contexto ativo do kubeconfig; undefined quando não há (dentro do cluster, por exemplo). */
+export async function currentContext(): Promise<string | undefined> {
+  return (await kubectlSoft(["config", "current-context"]))?.trim() || undefined;
+}
+
+export async function listContexts(): Promise<string[]> {
+  const out = await kubectl(["config", "get-contexts", "-o", "name"]);
+  return out.split("\n").filter(Boolean);
+}
+
+export interface Stream {
+  stop(): void;
+}
+
+/**
+ * kubectl que não termina sozinho (`logs -f`). Sem `--request-timeout`: ele cortaria o log no meio.
+ * O stderr chega na hora, em `problem`: sem permissão, o `logs -f` recente não sai, fica tentando.
+ * Nada é chamado depois de `stop()`.
+ */
+export function kubectlStream(
+  args: string[],
+  t: Target,
+  on: { data(chunk: string): void; problem(line: string): void; end(error?: string): void },
+): Stream {
+  let stopped = false;
+  let proc: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  try {
+    proc = Bun.spawn(["kubectl", ...scopeArgs(t), ...args], { stdout: "pipe", stderr: "pipe" });
+  } catch (e) {
+    queueMicrotask(() => on.end((e as Error).message));
+    return { stop() {} };
+  }
+  void (async () => {
+    let last = "";
+    const read = async (from: ReadableStream<Uint8Array>, each: (text: string) => void) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of from) if (!stopped) each(decoder.decode(chunk, { stream: true }));
+    };
+    await Promise.all([
+      read(proc.stdout, on.data),
+      read(proc.stderr, (text) => {
+        last = text.trim().split("\n").at(-1) || last;
+        on.problem(last);
+      }),
+    ]);
+    const code = await proc.exited;
+    if (!stopped) on.end(code === 0 ? undefined : last || `exit ${code}`);
+  })();
+  return {
+    stop() {
+      stopped = true;
+      proc.kill();
+    },
+  };
 }
