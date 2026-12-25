@@ -27,7 +27,7 @@ export interface TuiOptions {
 /** Motivo para não abrir a TUI aqui, ou undefined. */
 export function cannotRun(): string | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    return "a TUI precisa de um terminal interativo; em script, use `wimps` sem `tui`";
+    return "a TUI precisa de um terminal interativo; em script, use `wimps scan`";
   }
   if (process.env.TERM === "dumb") return "este terminal (TERM=dumb) não desenha telas";
   return undefined;

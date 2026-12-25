@@ -133,6 +133,30 @@ describe("wimps tui num terminal de verdade", () => {
   }, 20_000);
 });
 
+describe("wimps sem argumentos", () => {
+  test("num terminal abre a TUI", async () => {
+    tui = new TuiProcess(KUBECTL, []);
+    await tui.see("1 pods");
+    tui.press("q");
+    expect(await tui.exited).toBe(0);
+  }, 20_000);
+
+  test.each([[["scan"]], [["-n", "apps"]]])("%j continua sendo a lista com exit code, mesmo num terminal", async (args) => {
+    tui = new TuiProcess(KUBECTL, args);
+    expect(await tui.exited).toBe(2);
+    expect(tui.raw).toContain("1 pod(s) precisando de atenção");
+    expect(tui.raw).not.toContain("\x1b[?1049h");
+  }, 20_000);
+
+  test("fora de um terminal faz o scan, com o exit code de sempre", async () => {
+    tui = new TuiProcess(KUBECTL, ["scan"]);
+    await tui.exited;
+    const run = tui.piped([]);
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout.toString()).toContain("1 pod(s) precisando de atenção");
+  }, 20_000);
+});
+
 test("sem terminal interativo recusa com exit 3, em vez de travar um script", () => {
   const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "../../src/index.ts"), "tui"]);
   expect(run.exitCode).toBe(3);
