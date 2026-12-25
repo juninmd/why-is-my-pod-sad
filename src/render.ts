@@ -145,16 +145,21 @@ export function renderService(snap: ServiceSnapshot, findings: Finding[]): strin
 }
 
 /** Compact listing used when scanning a whole namespace. */
-export function renderList(rows: { name: string; phase: string; note: string }[]): string {
-  if (!rows.length) return `\n  ${green("✔ nenhum pod triste neste namespace")}\n`;
+export function renderList(
+  rows: { name: string; phase: string; note: string }[],
+  kind: "pod" | "service",
+  followUp: string,
+): string {
+  const what = kind === "pod" ? "pod" : "Service";
+  if (!rows.length) return `\n  ${green(`✔ nenhum ${what} triste neste namespace`)}\n`;
   const width = Math.max(...rows.map((r) => r.name.length));
   return [
     "",
-    `  ${bold(`${rows.length} pod(s) precisando de atenção:`)}`,
+    `  ${bold(`${rows.length} ${what}(s) precisando de atenção:`)}`,
     "",
-    ...rows.map((r) => `  ${r.name.padEnd(width)}  ${yellow(r.phase.padEnd(10))} ${dim(r.note)}`),
+    ...rows.map((r) => `  ${r.name.padEnd(width)}  ${yellow(r.phase.padEnd(12))} ${dim(r.note)}`),
     "",
-    dim("  detalhe um deles: wimps <nome>"),
+    dim(`  detalhe um deles: ${followUp}`),
     "",
   ].join("\n");
 }
