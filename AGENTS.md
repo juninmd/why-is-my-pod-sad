@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`wimps` is a Kubernetes CLI that diagnoses one pod or Service on one screen. It correlates `describe`, logs, events and probe
+`wimps` is a Kubernetes TUI and CLI that diagnoses pods and Services on one screen. It correlates `describe`, logs, events and probe
 specs, and returns a verdict with the next step. Bun and TypeScript; needs `kubectl` on PATH at runtime.
 
 ## Stack
@@ -17,6 +17,7 @@ bun run src/index.ts svc <name>      # Service + EndpointSlices + Ingress
 bun test                             # unit and fixture tests
 bun run typecheck                    # tsc --noEmit
 bun run src/index.ts tui             # interactive screen; needs a TTY (exit 3 without one)
+bun run src/index.ts scan            # the namespace scan, also in a terminal
 ```
 
 ## Structure
@@ -34,11 +35,13 @@ bun run src/index.ts tui             # interactive screen; needs a TTY (exit 3 w
 
 - Rules never call `kubectl`. They are pure functions of a snapshot, and every rule has a fixture-based test.
 - Real-cluster fixtures keep env vars and topology removed. Do not add a fixture that carries them.
+- Bare `wimps` opens the TUI only on a TTY. With any argument, in a pipe or in CI it is the scan, with its exit code.
 - Exit codes are part of the contract: `0` healthy, `1` warnings, `2` critical, `3` execution error.
 - `--json` prints `{findings, snapshot}`; changing that shape is a breaking change.
 
 - Text that comes from the cluster goes through `clean` or `cleanDeep` where it enters `src/tui/effects.ts`. The API accepts escape sequences in image names, owner names and termination messages.
 - Object names go to `kubectl` after `--`, and `currentRef` rejects unsafe ones. The API does not validate `involvedObject` of an Event, so a name can be `--all`.
+- Anything that changes the cluster is an `Action` in `src/tui/actions.ts`, runs only through the confirmation in `src/tui/confirm.ts`, and is off under `--readonly`.
 
 ## Gotchas
 

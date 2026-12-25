@@ -1,5 +1,21 @@
 import type { ServiceSnapshot } from "../service-types.ts";
 import type { Finding, Pod, PodSnapshot } from "../types.ts";
+import {
+  type Action,
+  ACTIONS,
+  type ActionId,
+  actionsFor,
+  edit,
+  parsePorts,
+  remove,
+  restart,
+  runningContainers,
+  scale,
+  shellArgs,
+  suggestPorts,
+  undo,
+} from "./actions.ts";
+import { confirmFits } from "./confirm.ts";
 import { content } from "./content.ts";
 import type { Input } from "./keys.ts";
 import { clean } from "../sanitize.ts";
@@ -89,19 +105,50 @@ export interface PickerItem {
   current?: boolean;
 }
 
+/**
+ * O objeto de uma ação, fotografado quando a tecla é apertada. A lista atualiza sozinha por baixo:
+ * se o pod sumir com a caixa aberta, a ação não pode cair no vizinho.
+ */
+export interface Aim {
+  ref: Ref;
+  pod?: Pod;
+  replicas?: number;
+  port?: number;
+}
+
+type PickerPurpose = "namespace" | "context" | "container" | "action" | "shell" | "forward";
+type PromptPurpose = "filter" | "command" | "search" | "replicas" | "ports";
+
 export type Overlay =
-  | { type: "help" }
+  | { type: "help"; scroll: number }
   | {
       type: "picker";
       id: number;
-      purpose: "namespace" | "context" | "container";
+      purpose: PickerPurpose;
       title: string;
       items?: PickerItem[];
       error?: string;
       query: string;
       cursor: number;
+      /** Ações: o alvo de quando a caixa abriu. */
+      aim?: Aim;
     }
-  | { type: "prompt"; purpose: "filter" | "command" | "search"; value: string };
+  | {
+      type: "prompt";
+      purpose: PromptPurpose;
+      value: string;
+      /** Réplicas e portas: o objeto que estava sob o cursor quando a pergunta abriu. */
+      ref?: Ref;
+      current?: number;
+    }
+  | { type: "confirm"; action: Action; typed: string };
+
+export interface Forward {
+  id: number;
+  label: string;
+  ports: string;
+  up: boolean;
+}
 
 export interface State {
   scope: Scope;
@@ -109,6 +156,8 @@ export interface State {
   overlay?: Overlay;
   flash?: { text: string; bad?: boolean };
   resources: ApiResource[];
+  readonly: boolean;
+  forwards: Forward[];
   cols: number;
   rows: number;
   nextId: number;
@@ -125,6 +174,12 @@ export type Effect =
   | { type: "open-logs-of"; from: number; ref: Ref; context?: string; previous: boolean }
   | { type: "switch-context"; context: string }
   | { type: "resources"; context?: string }
+  /** Lê o pod antes de agir: na linha de um evento só há o nome dele. */
+  | { type: "aim"; from: number; action: ActionId; ref: Ref; context?: string }
+  | { type: "act"; action: Action; context?: string }
+  | { type: "shell"; title: string; args: string[]; scope: Scope }
+  | { type: "forward"; id: number; ref: Ref; ports: string; context?: string }
+  | { type: "stop-forward"; id: number }
   | { type: "quit" };
 
 export type Message =
@@ -150,7 +205,12 @@ export type Message =
   | { type: "logs-of"; from: number; pod: Pod; previous: boolean }
   | { type: "context"; context: string; namespace: string }
   | { type: "resources"; context?: string; resources: ApiResource[] }
-  | { type: "flash"; text: string; bad?: boolean };
+  | { type: "flash"; text: string; bad?: boolean }
+  /** Uma ação terminou: relê a tela, que acabou de ficar velha. */
+  | { type: "acted"; text: string; bad?: boolean }
+  | { type: "aimed"; from: number; action: ActionId; pod: Pod }
+  | { type: "forward-up"; id: number }
+  | { type: "forward-down"; id: number; error?: string };
 
 /** Atalhos numéricos, também desenhados como abas: dá para navegar sem decorar comando. */
 export const TABS = [
@@ -185,8 +245,12 @@ export const WITH_PODS = new Set(["deployments", "statefulsets", "daemonsets", "
 const MAX_LOG_LINES = 5000;
 const DIAGNOSIS_EVERY_MS = 10_000;
 
-export function initialState(scope: Scope, size: { cols: number; rows: number }): [State, Effect[]] {
-  const s: State = { scope, stack: [], resources: [], ...size, nextId: 1 };
+export function initialState(
+  scope: Scope,
+  size: { cols: number; rows: number },
+  readonly = false,
+): [State, Effect[]] {
+  const s: State = { scope, stack: [], resources: [], readonly, forwards: [], ...size, nextId: 1 };
   return [s, [...openRoot(s, "pods"), { type: "resources", context: scope.context }]];
 }
 
@@ -471,7 +535,7 @@ export function update(s: State, m: Message): Effect[] {
     case "context":
       s.scope = { context: m.context, namespace: m.namespace };
       s.resources = [];
-      return [...openRoot(s, "pods"), { type: "resources", context: m.context }];
+      return [...closeForwards(s), ...openRoot(s, "pods"), { type: "resources", context: m.context }];
     case "resources":
       // Resposta de um contexto que já não é o da tela.
       if (m.context === s.scope.context) s.resources = m.resources;
@@ -479,7 +543,39 @@ export function update(s: State, m: Message): Effect[] {
     case "flash":
       s.flash = { text: m.text, bad: m.bad };
       return [];
+    case "acted": {
+      s.flash = { text: m.text, bad: m.bad };
+      const screen = top(s);
+      return screen.type === "text" ? [] : refresh(s, screen);
+    }
+    case "aimed": {
+      const ref = currentRef(s);
+      const { name, namespace } = m.pod.metadata;
+      if (top(s).id !== m.from || s.overlay || ref?.name !== name || ref.namespace !== namespace) return [];
+      return startAction(s, m.action, { ref, pod: m.pod, port: podPort(m.pod) });
+    }
+    case "forward-up": {
+      const forward = s.forwards.find((f) => f.id === m.id);
+      if (!forward) return [];
+      forward.up = true;
+      s.flash = { text: `${forward.label} em http://localhost:${forward.ports.split(":")[0]} (F encerra)` };
+      return [];
+    }
+    case "forward-down": {
+      const forward = s.forwards.find((f) => f.id === m.id);
+      s.forwards = s.forwards.filter((f) => f.id !== m.id);
+      if (forward) s.flash = { text: `port-forward de ${forward.label} caiu: ${m.error ?? "encerrado"}`, bad: true };
+      return [];
+    }
   }
+}
+
+/** Túnel do cluster antigo com a tela já no novo é convite para escrever no banco errado. */
+function closeForwards(s: State): Effect[] {
+  const effects = s.forwards.map((f): Effect => ({ type: "stop-forward", id: f.id }));
+  if (effects.length) s.flash = { text: `trocou de contexto: ${effects.length} port-forward encerrado(s)` };
+  s.forwards = [];
+  return effects;
 }
 
 const textScreen = (s: State, id: number) =>
@@ -518,17 +614,22 @@ function onInput(s: State, input: Input): Effect[] {
   const { key } = input;
   if (key === "ctrl-c") return [{ type: "quit" }];
   switch (s.overlay?.type) {
-    case "help":
-      s.overlay = undefined;
+    case "help": {
+      const step = { up: -1, k: -1, down: 1, j: 1, pageup: -10, pagedown: 10, space: 10 }[key];
+      if (step) s.overlay.scroll = Math.max(0, s.overlay.scroll + step);
+      else s.overlay = undefined;
       return [];
+    }
     case "prompt":
       return onPromptKey(s, key);
     case "picker":
       return onPickerKey(s, key);
+    case "confirm":
+      return onConfirmKey(s, key);
   }
   const screen = top(s);
   if (key === "?") {
-    s.overlay = { type: "help" };
+    s.overlay = { type: "help", scroll: 0 };
     return [];
   }
   if (key === ":") {
@@ -615,6 +716,177 @@ function onInspectKey(s: State, key: string): Effect[] | undefined {
   return undefined;
 }
 
+/** Teclas de ação, na lista e no diagnóstico. undefined = não era uma delas. */
+function onActionKey(s: State, key: string): Effect[] | undefined {
+  if (key === "F") {
+    if (!s.forwards.length) {
+      s.flash = { text: "nenhum port-forward aberto (f abre um)" };
+      return [];
+    }
+    s.overlay = {
+      type: "picker",
+      id: s.nextId++,
+      purpose: "forward",
+      title: "Encerrar port-forward",
+      items: s.forwards.map((f) => ({ value: String(f.id), label: `${f.ports} → ${f.label}` })),
+      query: "",
+      cursor: 0,
+    };
+    return [];
+  }
+  const aim = takeAim(s);
+  if (key === "a") {
+    if (!aim) return [];
+    const { ref } = aim;
+    const entries = actionsFor(ref.kind, s.readonly);
+    if (!entries.length) {
+      s.flash = { text: s.readonly ? "aberta com --readonly" : "nada a fazer com este recurso" };
+      return [];
+    }
+    s.overlay = {
+      type: "picker",
+      id: s.nextId++,
+      purpose: "action",
+      title: `${ref.kind}/${ref.name}`,
+      items: entries.map((a) => ({ value: a.id, label: `${a.key.padEnd(6)} ${a.label}` })),
+      query: "",
+      cursor: 0,
+      aim,
+    };
+    return [];
+  }
+  const entry = ACTIONS.find((a) => a.key === key);
+  return entry ? startAction(s, entry.id, aim) : undefined;
+}
+
+function takeAim(s: State): Aim | undefined {
+  const ref = currentRef(s);
+  // No evento, a linha não é o objeto: só há o nome dele.
+  return ref && { ref, pod: currentPod(s), replicas: currentReplicas(s), port: remotePort(s) };
+}
+
+function startAction(s: State, id: ActionId, aim: Aim | undefined): Effect[] {
+  const entry = ACTIONS.find((a) => a.id === id);
+  if (!aim || !entry) return [];
+  const { ref, pod } = aim;
+  if (!entry.on(ref.kind)) {
+    s.flash = { text: `"${entry.label}" não existe para ${ref.kind} (a mostra o que existe)` };
+    return [];
+  }
+  if (s.readonly && entry.writes) {
+    s.flash = { text: "aberta com --readonly: esta TUI não muda o cluster", bad: true };
+    return [];
+  }
+  // Sem saber se o recurso é do namespace ou do cluster, a confirmação mentiria sobre o alcance.
+  if (entry.writes && !resourceOf(s, ref.kind) && !TABS.includes(ref.kind)) {
+    s.flash = { text: `ainda não sei se ${ref.kind} é do namespace ou do cluster inteiro; tente de novo em instantes`, bad: true };
+    return [];
+  }
+  if (ref.kind === "pods" && !pod && ["delete", "shell", "forward"].includes(id)) {
+    return [{ type: "aim", from: top(s).id, action: id, ref, context: s.scope.context }];
+  }
+  const confirm = (action: Action): Effect[] => {
+    s.overlay = { type: "confirm", action, typed: "" };
+    return [];
+  };
+  switch (id) {
+    case "restart":
+      return confirm(restart(ref));
+    case "undo":
+      return confirm(undo(ref));
+    case "edit":
+      return confirm(edit(ref));
+    case "delete":
+      return confirm(remove(ref, pod));
+    case "scale":
+      s.overlay = { type: "prompt", purpose: "replicas", value: "", ref, current: aim.replicas };
+      return [];
+    case "forward":
+      s.overlay = { type: "prompt", purpose: "ports", value: suggestPorts(aim.port), ref };
+      return [];
+    case "shell": {
+      const running = pod ? runningContainers(pod) : [];
+      if (running.length === 1) return openShell(s, ref, running[0] as string);
+      if (!running.length) {
+        s.flash = { text: "nenhum container rodando neste pod: não há onde abrir um shell" };
+        return [];
+      }
+      s.overlay = {
+        type: "picker",
+        id: s.nextId++,
+        purpose: "shell",
+        title: "Shell em qual container?",
+        items: running.map((c) => ({ value: c, label: c })),
+        query: "",
+        cursor: 0,
+        aim,
+      };
+      return [];
+    }
+  }
+}
+
+const openShell = (s: State, ref: Ref, container: string): Effect[] => [
+  {
+    type: "shell",
+    title: `${ref.name} (${container}) · namespace ${ref.namespace}`,
+    args: shellArgs(ref.name, container),
+    scope: { context: s.scope.context, namespace: ref.namespace },
+  },
+];
+
+/** Réplicas pedidas hoje, pelo "2/3" ou pela coluna DESIRED da lista. */
+function currentReplicas(s: State): number | undefined {
+  const screen = top(s);
+  if (screen.type !== "list") return undefined;
+  const row = selectedRow(screen);
+  const cell = (title: string) => row?.cells[screen.table?.columns.indexOf(title) ?? -1];
+  const wanted = cell("DESIRED") ?? cell("READY")?.split("/")[1];
+  return wanted && /^\d+$/.test(wanted) ? Number(wanted) : undefined;
+}
+
+function remotePort(s: State): number | undefined {
+  const screen = top(s);
+  const service = screen.type === "list" ? selectedRow(screen)?.service : screen.type === "diagnosis" ? screen.service?.service : undefined;
+  if (service) return service.spec.ports?.[0]?.port;
+  const pod = currentPod(s);
+  return pod && podPort(pod);
+}
+
+const podPort = (pod: Pod): number | undefined => pod.spec.containers.flatMap((c) => c.ports ?? [])[0]?.containerPort;
+
+/** Só `s` confirma, ou o nome inteiro mais Enter. Qualquer outra tecla desiste. */
+function onConfirmKey(s: State, key: string): Effect[] {
+  const overlay = s.overlay as Extract<Overlay, { type: "confirm" }>;
+  const { action } = overlay;
+  const go = (): Effect[] => {
+    if (!confirmFits(s, overlay)) {
+      s.flash = { text: "aumente o terminal: a confirmação não cabe inteira", bad: true };
+      return [];
+    }
+    s.overlay = undefined;
+    s.flash = { text: `${action.title}…` };
+    return [{ type: "act", action, context: s.scope.context }];
+  };
+  if (!action.typed) {
+    if (key === "s") return go();
+  } else {
+    if (key === "enter" && overlay.typed === action.typed) return go();
+    if (key === "enter") return [];
+    if (key === "backspace") {
+      overlay.typed = overlay.typed.slice(0, -1);
+      return [];
+    }
+    if (isText(key)) {
+      overlay.typed += key;
+      return [];
+    }
+  }
+  s.overlay = undefined;
+  s.flash = { text: "cancelado, nada mudou" };
+  return [];
+}
+
 function onListKey(s: State, screen: ListScreen, key: string): Effect[] {
   const page = bodyHeight(s) - 1;
   const moves: Record<string, number> = {
@@ -664,7 +936,7 @@ function onListKey(s: State, screen: ListScreen, key: string): Effect[] {
     case "ctrl-r":
       return refresh(s, screen);
   }
-  return onInspectKey(s, key) ?? [];
+  return onInspectKey(s, key) ?? onActionKey(s, key) ?? [];
 }
 
 function enter(s: State, screen: ListScreen): Effect[] {
@@ -698,7 +970,7 @@ function openPicker(s: State, purpose: "namespace" | "context"): Effect[] {
 function onDiagnosisKey(s: State, screen: DiagnosisScreen, key: string): Effect[] {
   if (onScrollKey(s, screen, key)) return [];
   if (key === "r" || key === "ctrl-r") return refresh(s, screen);
-  return onInspectKey(s, key) ?? [];
+  return onInspectKey(s, key) ?? onActionKey(s, key) ?? [];
 }
 
 function onTextKey(s: State, screen: TextScreen, key: string): Effect[] {
@@ -787,7 +1059,7 @@ function onPromptKey(s: State, key: string): Effect[] {
   const prompt = s.overlay as Extract<Overlay, { type: "prompt" }>;
   switch (key) {
     case "esc":
-      if (prompt.purpose !== "command") setPrompt(s, "");
+      if (prompt.purpose === "filter" || prompt.purpose === "search") setPrompt(s, "");
       s.overlay = undefined;
       return [];
     case "backspace":
@@ -807,6 +1079,7 @@ function onPromptKey(s: State, key: string): Effect[] {
       return first ? setPrompt(s, first) : [];
     }
     case "enter": {
+      if (prompt.purpose === "replicas" || prompt.purpose === "ports") return onAnswer(s, prompt);
       s.overlay = undefined;
       const screen = top(s);
       if (prompt.purpose === "search" && screen.type === "text" && screen.search) jumpToMatch(s, screen, 1);
@@ -814,6 +1087,29 @@ function onPromptKey(s: State, key: string): Effect[] {
     }
   }
   return isText(key) ? setPrompt(s, prompt.value + key) : [];
+}
+
+function onAnswer(s: State, prompt: Extract<Overlay, { type: "prompt" }>): Effect[] {
+  const { ref, value, current } = prompt;
+  if (!ref) return [];
+  if (prompt.purpose === "replicas") {
+    if (!/^\d{1,4}$/.test(value.trim())) {
+      s.flash = { text: "quantas réplicas? um número de 0 a 9999", bad: true };
+      return [];
+    }
+    s.overlay = { type: "confirm", action: scale(ref, Number(value), current), typed: "" };
+    return [];
+  }
+  const ports = parsePorts(value);
+  if (!ports) {
+    s.flash = { text: "porta inválida: use local:remota, como 8080:80", bad: true };
+    return [];
+  }
+  s.overlay = undefined;
+  const id = s.nextId++;
+  s.forwards.push({ id, label: `${ref.kind}/${ref.name}`, ports, up: false });
+  s.flash = { text: `abrindo ${ports} → ${ref.name}…` };
+  return [{ type: "forward", id, ref, ports, context: s.scope.context }];
 }
 
 /** Um caractere imprimível, e não o nome de uma tecla. */
@@ -857,6 +1153,15 @@ export function pickerItems(overlay: Extract<Overlay, { type: "picker" }>): Pick
 
 function onPickerKey(s: State, key: string): Effect[] {
   const picker = s.overlay as Extract<Overlay, { type: "picker" }>;
+  if (picker.purpose === "action") {
+    // O menu mostra a tecla de cada ação: apertá-la aqui faz o que ela promete, em vez de filtrar.
+    const entry = ACTIONS.find((a) => a.key === key && picker.items?.some((i) => i.value === a.id));
+    if (entry) {
+      s.overlay = undefined;
+      return startAction(s, entry.id, picker.aim);
+    }
+    if (isText(key)) return [];
+  }
   const items = pickerItems(picker);
   const move = { up: -1, down: 1, "ctrl-p": -1, "ctrl-n": 1, pageup: -10, pagedown: 10 }[key];
   if (move) {
@@ -871,7 +1176,7 @@ function onPickerKey(s: State, key: string): Effect[] {
       const item = items[picker.cursor];
       if (!item) return [];
       s.overlay = undefined;
-      return picked(s, picker.purpose, item.value);
+      return picked(s, picker.purpose, item.value, picker.aim);
     }
     case "backspace":
       picker.query = [...picker.query].slice(0, -1).join("");
@@ -887,7 +1192,14 @@ function onPickerKey(s: State, key: string): Effect[] {
   return [];
 }
 
-function picked(s: State, purpose: "namespace" | "context" | "container", value: string): Effect[] {
+function picked(s: State, purpose: PickerPurpose, value: string, aim?: Aim): Effect[] {
+  if (purpose === "action") return startAction(s, value as ActionId, aim);
+  if (purpose === "shell") return aim ? openShell(s, aim.ref, value) : [];
+  if (purpose === "forward") {
+    s.forwards = s.forwards.filter((f) => String(f.id) !== value);
+    s.flash = { text: "port-forward encerrado" };
+    return [{ type: "stop-forward", id: Number(value) }];
+  }
   if (purpose === "container") return restartLogs(s, { container: value });
   if (purpose === "context") return [{ type: "switch-context", context: value }];
   s.scope.namespace = value || undefined;

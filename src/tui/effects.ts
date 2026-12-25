@@ -3,6 +3,7 @@ import {
   currentNamespace,
   kubectl,
   KubectlError,
+  kubectlInteractive,
   kubectlJson,
   kubectlStream,
   kubectlTry,
@@ -59,12 +60,21 @@ export const errorText = (e: unknown): string => {
 
 export class Runner {
   private logs?: Stream;
+  private readonly forwards = new Map<number, Stream>();
 
-  constructor(private readonly send: Send) {}
+  constructor(
+    private readonly send: Send,
+    /** Empresta o terminal para um kubectl interativo e o toma de volta. */
+    private readonly lend: (title: string, run: () => Promise<number>) => Promise<number>,
+  ) {}
+
+  private readonly closing = new AbortController();
 
   /** Mata o que ficaria vivo depois que a TUI fecha. */
   close(): void {
+    this.closing.abort();
     this.logs?.stop();
+    for (const f of this.forwards.values()) f.stop();
   }
 
   async run(e: Effect): Promise<void> {
@@ -97,6 +107,24 @@ export class Runner {
           if (!(await listContexts()).includes(e.context)) throw new Error(`não há contexto "${e.context}" no kubeconfig`);
           this.send({ type: "context", context: e.context, namespace: await currentNamespace(e.context) });
         });
+      case "act":
+        return this.act(e);
+      case "shell": {
+        const code = await this.lend(e.title, () => kubectlInteractive(e.args, e.scope, this.closing.signal));
+        // 130 é o Ctrl-C de quem saiu do shell; não é falha.
+        const failed = code !== 0 && code !== 130;
+        return this.send({ type: "acted", text: failed ? `o shell terminou com exit ${code}` : "shell encerrado", bad: failed });
+      }
+      case "aim":
+        return this.orFlash(async () => {
+          this.send({ type: "aimed", from: e.from, action: e.action, pod: cleanDeep(await podFor(e.ref, e.context)) });
+        });
+      case "forward":
+        return this.forward(e);
+      case "stop-forward":
+        this.forwards.get(e.id)?.stop();
+        this.forwards.delete(e.id);
+        return;
       case "resources": {
         // Sem isso só se perde o completar do `:`; não vale um erro na tela.
         // Uma API agregada fora do ar faz o comando falhar no fim, com o resto já impresso.
@@ -108,6 +136,40 @@ export class Runner {
         return;
       }
     }
+  }
+
+  private async act({ action, context }: EffectOf<"act">): Promise<void> {
+    const t: Target = { context, namespace: action.namespace };
+    try {
+      if (action.interactive) {
+        const code = await this.lend(action.title, () => kubectlInteractive(action.args, t, this.closing.signal));
+        if (code !== 0) throw new Error(`${action.title}: kubectl saiu com exit ${code}`);
+      } else {
+        await kubectl(action.args, t);
+      }
+      this.send({ type: "acted", text: `✔ ${action.done}` });
+    } catch (err) {
+      this.send({ type: "acted", text: errorText(err), bad: true });
+    }
+  }
+
+  private forward({ id, ref, ports, context }: EffectOf<"forward">): void {
+    let up = false;
+    this.forwards.set(
+      id,
+      kubectlStream(["port-forward", "--", `${ref.kind}/${ref.name}`, ports], target(ref, context), {
+        data: () => {
+          if (!up) this.send({ type: "forward-up", id });
+          up = true;
+        },
+        // Uma conexão que falha aparece aqui sem derrubar o túnel; o motivo da queda vem no end.
+        problem: () => {},
+        end: (error) => {
+          this.forwards.delete(id);
+          this.send({ type: "forward-down", id, ...(error ? { error: clean(error) } : {}) });
+        },
+      }),
+    );
   }
 
   /** Uma leitura que pertence a uma tela: o erro aparece nela, não derruba a TUI. */

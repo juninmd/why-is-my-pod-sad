@@ -1,3 +1,4 @@
+import { confirmLines } from "./confirm.ts";
 import { content } from "./content.ts";
 import {
   bodyHeight,
@@ -62,7 +63,12 @@ function header(s: State, now: number): string {
     crumbs.push(bold(screen.ref.name));
   }
   const left = `${inverse(" wimps ")} ${crumbs.join(dim(" › "))}`;
-  return spread(left, `${status(s, now)} `, s.cols);
+  const badges = [
+    ...(s.readonly ? [yellow("somente leitura")] : []),
+    ...(s.forwards.length ? [cyan(`⇄ ${s.forwards.map((f) => f.ports).join(" ")}`)] : []),
+    status(s, now),
+  ];
+  return spread(left, `${badges.join(dim(" · "))} `, s.cols);
 }
 
 /** À direita: quantos tristes, o modo do log ou há quanto tempo a tela não atualiza. */
@@ -241,10 +247,10 @@ function footer(s: State): string {
   const screen = top(s);
   const keys: [string, string][] = [];
   if (screen.type === "list") {
-    keys.push(["↵", enterLabel(screen.kind)], ["l", "log"], ["v", "eventos"], ["d", "describe"], ["y", "yaml"]);
+    keys.push(["↵", enterLabel(screen.kind)], ["a", "ações"], ["l", "log"], ["v", "eventos"], ["d", "describe"], ["y", "yaml"]);
     keys.push(["/", "filtrar"], ["t", "só tristes"], ["n", "namespace"], ["c", "contexto"], [":", "recurso"]);
   } else if (screen.type === "diagnosis") {
-    keys.push(["l", "log"], ["p", "log anterior"], ["v", "eventos"], ["d", "describe"], ["y", "yaml"], ["r", "reler"]);
+    keys.push(["a", "ações"], ["l", "log"], ["p", "log anterior"], ["v", "eventos"], ["d", "describe"], ["y", "yaml"], ["r", "reler"]);
     keys.push(["Esc", "voltar"]);
   } else if (screen.log) {
     keys.push(["f", screen.log.follow ? "pausar" : "acompanhar"], ["p", screen.log.previous ? "instância atual" : "instância anterior"]);
@@ -276,8 +282,16 @@ const enterLabel = (kind: string) =>
         : "abrir";
 
 function promptLine(s: State, prompt: Extract<Overlay, { type: "prompt" }>): string {
-  const label = { filter: "filtrar /", search: "buscar /", command: ":" }[prompt.purpose];
+  const label = {
+    filter: "filtrar /",
+    search: "buscar /",
+    command: ":",
+    replicas: `réplicas de ${prompt.ref?.name}${prompt.current === undefined ? "" : ` (hoje ${prompt.current})`}: `,
+    ports: `port-forward de ${prompt.ref?.name}, local:remota: `,
+  }[prompt.purpose];
   const left = ` ${cyan(label)}${prompt.value}${inverse(" ")}`;
+  if (s.flash) return `${left}  ${red(s.flash.text)}`;
+  if (prompt.purpose === "replicas" || prompt.purpose === "ports") return `${left}  ${dim("Enter segue · Esc cancela")}`;
   if (prompt.purpose !== "command") return `${left}  ${dim("Enter mantém · Esc limpa")}`;
   const options = suggestions(s, prompt.value);
   const right = options.length
@@ -314,25 +328,40 @@ const HELP: [string, [string, string][]][] = [
       ["r", "reler agora"],
     ],
   ],
+  [
+    "Agir (pede confirmação antes de mudar o cluster)",
+    [
+      ["a", "o que dá para fazer com o que está sob o cursor"],
+      ["s  e", "shell no container; editar o YAML"],
+      ["R  U  S", "reiniciar, voltar versão, escalar"],
+      ["ctrl-d", "apagar"],
+      ["f  F", "abrir e encerrar port-forward"],
+    ],
+  ],
 ];
 
 function withOverlay(s: State, lines: string[]): string[] {
   const overlay = s.overlay;
   if (!overlay || overlay.type === "prompt") return lines;
-  return box(s, lines, ...(overlay.type === "help" ? helpBox() : pickerBox(s, overlay)));
+  if (overlay.type === "confirm") return box(s, lines, "Confirmar", confirmLines(s, overlay));
+  return box(s, lines, ...(overlay.type === "help" ? helpBox(s, overlay) : pickerBox(s, overlay)));
 }
 
-function helpBox(): [string, string[]] {
+function helpBox(s: State, help: Extract<Overlay, { type: "help" }>): [string, string[]] {
   const lines = HELP.flatMap(([title, keys], i) => [
     ...(i ? [""] : []),
     bold(title),
     ...keys.map(([k, what]) => `  ${cyan(fit(k, 16))} ${what}`),
   ]);
-  return ["Teclas", [...lines, "", dim("qualquer tecla fecha")]];
+  const height = s.rows - 6;
+  const from = Math.min(help.scroll, Math.max(0, lines.length - height));
+  const rest = lines.length > height ? "↓ ↑ rolam · " : "";
+  return ["Teclas", [...lines.slice(from, from + height), "", dim(`${rest}qualquer outra tecla fecha`)]];
 }
 
 function pickerBox(s: State, picker: Extract<Overlay, { type: "picker" }>): [string, string[]] {
-  const lines = [`${cyan("›")} ${picker.query}${inverse(" ")}`, ""];
+  const menu = picker.purpose === "action";
+  const lines = menu ? [] : [`${cyan("›")} ${picker.query}${inverse(" ")}`, ""];
   if (picker.error) lines.push(...wrap(picker.error, 50).map(red));
   else if (!picker.items) lines.push(dim("lendo…"));
   const items = pickerItems(picker);
@@ -343,7 +372,7 @@ function pickerBox(s: State, picker: Extract<Overlay, { type: "picker" }>): [str
     const text = fit(`${item.current ? "●" : " "} ${item.label}`, 46);
     lines.push(from + i === picker.cursor ? inverse(text) : text);
   }
-  return [picker.title, [...lines, "", dim("Enter escolhe · Esc cancela · digite para filtrar")]];
+  return [picker.title, [...lines, "", dim(menu ? "Enter ou a tecla escolhe · Esc cancela" : "Enter escolhe · Esc cancela · digite para filtrar")]];
 }
 
 /** Caixa centralizada por cima da tela; o que está atrás continua visível dos lados. */

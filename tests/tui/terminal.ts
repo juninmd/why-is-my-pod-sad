@@ -21,6 +21,11 @@ export class TuiProcess {
     });
   }
 
+  /** A mesma CLI, com o mesmo kubectl falso, fora de um terminal. */
+  piped(args: string[]) {
+    return Bun.spawnSync([process.execPath, CLI, ...args], { env: { ...process.env, PATH: `${this.dir}:${process.env.PATH}` } });
+  }
+
   private onData(chunk: string): void {
     this.raw += chunk;
     // A TUI endereça linha a linha: a última escrita de cada uma é o que está na tela.
@@ -41,10 +46,20 @@ export class TuiProcess {
     this.proc.terminal?.write(keys);
   }
 
-  async see(expected: string): Promise<void> {
+  /** Espera o texto aparecer na tela da TUI. */
+  see(expected: string): Promise<void> {
+    return this.until(expected, () => this.text);
+  }
+
+  /** Espera o texto passar pelo terminal, também fora da TUI (um shell, um editor). */
+  output(expected: string): Promise<void> {
+    return this.until(expected, () => this.raw);
+  }
+
+  private async until(expected: string, read: () => string): Promise<void> {
     const deadline = Date.now() + 8000;
-    while (!this.text.includes(expected)) {
-      if (Date.now() > deadline) throw new Error(`não apareceu "${expected}" em:\n${this.text}`);
+    while (!read().includes(expected)) {
+      if (Date.now() > deadline) throw new Error(`não apareceu "${expected}" em:\n${read()}`);
       await Bun.sleep(15);
     }
   }

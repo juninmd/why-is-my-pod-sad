@@ -57,7 +57,7 @@ export interface Pod {
     deletionTimestamp?: string;
     finalizers?: string[];
     creationTimestamp?: string;
-    ownerReferences?: { kind?: string; name?: string }[];
+    ownerReferences?: { kind?: string; name?: string; controller?: boolean }[];
   };
   spec: {
     nodeName?: string;

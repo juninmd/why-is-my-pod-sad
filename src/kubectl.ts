@@ -148,3 +148,14 @@ export function kubectlStream(
     },
   };
 }
+
+/** kubectl que assume o terminal (`exec -it`, `edit`). Devolve o exit code; `signal` o encerra. */
+export async function kubectlInteractive(args: string[], t: Target, signal: AbortSignal): Promise<number> {
+  const proc = Bun.spawn(["kubectl", ...scopeArgs(t), ...args], {
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+    signal,
+  });
+  return proc.exited;
+}

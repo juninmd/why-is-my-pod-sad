@@ -67,6 +67,55 @@ describe("wimps tui num terminal de verdade", () => {
     expect(tui.text).toContain("✖ falhou");
   }, 20_000);
 
+  test("apagar só chega ao kubectl depois da confirmação, uma vez, no contexto da tela", async () => {
+    tui = new TuiProcess(KUBECTL.replace("case", 'case "$*" in *" delete "*) exit 0 ;; esac\ncase'));
+    await tui.see("api-1");
+    const deletes = () => tui?.calls.filter((c) => c.includes(" delete ")) ?? [];
+    tui.press("\x04");
+    await tui.see("Confirmar");
+    tui.press("\x1b");
+    await tui.see("cancelado, nada mudou");
+    expect(deletes()).toEqual([]);
+    tui.press("\x04");
+    await tui.see("Confirmar");
+    // O pod da fixture não tem controller: pede o nome.
+    tui.press("api-1\r");
+    await tui.see("✔ pods/api-1 apagado");
+    expect(deletes()).toEqual(["--request-timeout=15s --context lab -n apps delete --wait=false -- pods api-1"]);
+  }, 20_000);
+
+  test("o shell recebe o terminal e a TUI volta depois dele", async () => {
+    const up = pod({ name: "api-1", namespace: "apps", statuses: [{ state: { running: {} } }] });
+    tui = new TuiProcess(
+      `case "$*" in *" exec "*) read linha; echo "ouvi:$linha"; exit 0 ;; esac\n${KUBECTL.replaceAll(JSON.stringify(sad), JSON.stringify(up))}`,
+    );
+    await tui.see("api-1");
+    tui.press("s");
+    await tui.output("saia para voltar");
+    tui.press("oi\n");
+    await tui.output("ouvi:oi");
+    await tui.see("shell encerrado");
+    await Bun.sleep(100);
+    tui.press("?");
+    await tui.see("Teclas");
+  }, 20_000);
+
+  test("tecla repetida abre um shell só, e o que vem no mesmo bloco não vira comando", async () => {
+    const up = pod({ name: "api-1", namespace: "apps", statuses: [{ state: { running: {} } }] });
+    tui = new TuiProcess(
+      `case "$*" in *" exec "*) read linha; exit 0 ;; esac\n${KUBECTL.replaceAll(JSON.stringify(sad), JSON.stringify(up))}`,
+    );
+    await tui.see("api-1");
+    tui.press("ssq");
+    await tui.output("saia para voltar");
+    tui.press("\n");
+    await tui.see("shell encerrado");
+    expect(tui.calls.filter((c) => c.includes(" exec "))).toHaveLength(1);
+    await Bun.sleep(100);
+    tui.press("q");
+    expect(await tui.exited).toBe(0);
+  }, 20_000);
+
   test("SIGTERM também devolve o terminal", async () => {
     tui = new TuiProcess(KUBECTL);
     await tui.see("api-1");
@@ -81,6 +130,30 @@ describe("wimps tui num terminal de verdade", () => {
     expect(tui.text).not.toContain("ruido interno");
     tui.press("q");
     expect(await tui.exited).toBe(0);
+  }, 20_000);
+});
+
+describe("wimps sem argumentos", () => {
+  test("num terminal abre a TUI", async () => {
+    tui = new TuiProcess(KUBECTL, []);
+    await tui.see("1 pods");
+    tui.press("q");
+    expect(await tui.exited).toBe(0);
+  }, 20_000);
+
+  test.each([[["scan"]], [["-n", "apps"]]])("%j continua sendo a lista com exit code, mesmo num terminal", async (args) => {
+    tui = new TuiProcess(KUBECTL, args);
+    expect(await tui.exited).toBe(2);
+    expect(tui.raw).toContain("1 pod(s) precisando de atenção");
+    expect(tui.raw).not.toContain("\x1b[?1049h");
+  }, 20_000);
+
+  test("fora de um terminal faz o scan, com o exit code de sempre", async () => {
+    tui = new TuiProcess(KUBECTL, ["scan"]);
+    await tui.exited;
+    const run = tui.piped([]);
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout.toString()).toContain("1 pod(s) precisando de atenção");
   }, 20_000);
 });
 

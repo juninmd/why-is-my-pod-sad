@@ -15,16 +15,19 @@ const REFRESH_MS = 3000;
 /** Um ESC sozinho e o começo de uma seta são o mesmo byte: só o silêncio diz qual foi. */
 const ESC_WAIT_MS = 40;
 
+const DEAF_MS = 60;
+
 export interface TuiOptions {
   context?: string;
   namespace?: string;
   allNamespaces: boolean;
+  readonly: boolean;
 }
 
 /** Motivo para não abrir a TUI aqui, ou undefined. */
 export function cannotRun(): string | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    return "a TUI precisa de um terminal interativo; em script, use `wimps` sem `tui`";
+    return "a TUI precisa de um terminal interativo; em script, use `wimps scan`";
   }
   if (process.env.TERM === "dumb") return "este terminal (TERM=dumb) não desenha telas";
   return undefined;
@@ -48,16 +51,19 @@ export async function runTui(options: TuiOptions): Promise<number> {
 
   const { stdin, stdout } = process;
   const size = () => ({ cols: stdout.columns || 80, rows: stdout.rows || 24 });
-  const [state, first] = initialState({ context, namespace }, size());
+  const [state, first] = initialState({ context, namespace }, size(), options.readonly);
 
   let drawn: string[] = [];
   let scheduled = false;
   let done = false;
+  /** O terminal está com um `kubectl exec` ou `edit`: nada de desenhar nem de ler teclas. */
+  let lent = false;
+  let deafUntil = 0;
   const { promise: finished, resolve: finish } = Promise.withResolvers<number>();
 
   const draw = () => {
     scheduled = false;
-    if (done) return;
+    if (done || lent) return;
     const lines = view(state, Date.now());
     // Só as linhas que mudaram: sem piscar, e leve por SSH.
     const changes = lines.map((l, i) => (l === drawn[i] ? "" : `\x1b[${i + 1};1H${l}\x1b[0m`)).join("");
@@ -75,7 +81,32 @@ export async function runTui(options: TuiOptions): Promise<number> {
     run(update(state, m));
     redrawSoon();
   };
-  const runner = new Runner(send);
+  const lend = async (title: string, work: () => Promise<number>): Promise<number> => {
+    if (lent) throw new Error("o terminal já está com outro comando");
+    lent = true;
+    clearTimeout(escTimer);
+    parser.reset();
+    stdin.off("data", onData);
+    stdin.pause();
+    stdin.setRawMode(false);
+    stdout.write(`${LEAVE}\n── ${title} · contexto ${state.scope.context ?? "padrão"} · saia para voltar ao wimps ──\n`);
+    try {
+      return await work();
+    } finally {
+      lent = false;
+      drawn = [];
+      if (!done) {
+        stdin.setRawMode(true);
+        // O que sobrou do comando (respostas do terminal, teclas a mais) não é para a TUI.
+        deafUntil = Date.now() + DEAF_MS;
+        stdin.on("data", onData);
+        stdin.resume();
+        stdout.write(ENTER);
+        send({ type: "resize", ...size() });
+      }
+    }
+  };
+  const runner = new Runner(send, lend);
   const run = (effects: Effect[]) => {
     for (const e of effects) {
       if (e.type === "quit") finish(0);
@@ -86,8 +117,13 @@ export async function runTui(options: TuiOptions): Promise<number> {
   const parser = new KeyParser();
   let escTimer: Timer | undefined;
   const onData = (chunk: Buffer | string) => {
+    if (Date.now() < deafUntil) return;
     clearTimeout(escTimer);
-    for (const input of parser.feed(chunk.toString())) send({ type: "input", input });
+    for (const input of parser.feed(chunk.toString())) {
+      // Uma tecla deste bloco abriu um shell: as seguintes não podem virar comando da TUI.
+      if (lent) return;
+      send({ type: "input", input });
+    }
     if (parser.waiting) {
       escTimer = setTimeout(() => {
         for (const input of parser.flush()) send({ type: "input", input });
@@ -95,6 +131,8 @@ export async function runTui(options: TuiOptions): Promise<number> {
     }
   };
   const onResize = () => {
+    // A tela é do shell ou do editor; o tamanho novo é lido quando ela voltar.
+    if (lent) return;
     drawn = [];
     stdout.write("\x1b[2J");
     send({ type: "resize", ...size() });
@@ -124,7 +162,10 @@ export async function runTui(options: TuiOptions): Promise<number> {
   stdout.on("resize", onResize);
   process.on("SIGTERM", onSignal);
   process.on("SIGHUP", onSignal);
-  process.on("SIGINT", onSignal);
+  // Num `kubectl edit`, o Ctrl-C é do editor, não da TUI.
+  process.on("SIGINT", () => {
+    if (!lent) onSignal();
+  });
   process.on("uncaughtException", onCrash);
   process.on("unhandledRejection", onCrash);
 
