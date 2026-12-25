@@ -2,6 +2,7 @@
 import { collect, listPods, resolvePod, sadness } from "./collect.ts";
 import { currentNamespace, KubectlError, type Target } from "./kubectl.ts";
 import { render, renderList, renderService } from "./render.ts";
+import { clean } from "./sanitize.ts";
 import { analyze } from "./rules.ts";
 import { collectService, resolveService } from "./service-collect.ts";
 import { analyzeService } from "./service-rules.ts";
@@ -257,7 +258,7 @@ if (import.meta.main) {
   } catch (err) {
     if (err instanceof KubectlError) {
       console.error(`\n  ✖ ${err.message}`);
-      if (err.stderr) console.error(`    ${err.stderr.split("\n")[0]}`);
+      if (err.stderr) console.error(`    ${clean(err.stderr.split("\n")[0] ?? "")}`);
     } else {
       console.error(`\n  ✖ ${(err as Error).message}`);
     }
