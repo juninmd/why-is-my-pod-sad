@@ -4,7 +4,7 @@ import { currentNamespace, KubectlError, type Target } from "./kubectl.ts";
 import { render, renderList, renderService } from "./render.ts";
 import { clean } from "./sanitize.ts";
 import { analyze } from "./rules.ts";
-import { collectService, resolveService } from "./service-collect.ts";
+import { collectService, resolveService, scanServices } from "./service-collect.ts";
 import { analyzeService } from "./service-rules.ts";
 import type { ServiceSnapshot } from "./service-types.ts";
 import { cannotRun, runTui } from "./tui/app.ts";
@@ -18,6 +18,7 @@ why-is-my-pod-sad — diagnóstico de pod em uma tela só
   wimps scan                escaneia o namespace e lista quem está triste
   wimps <pod>               diagnostica um pod (aceita prefixo do nome)
   wimps -l app=api          diagnostica o pod mais triste que bate no selector
+  wimps svc                 lista os Services sem endpoint pronto no namespace
   wimps svc <service>       diagnostica Service + endpoints + Ingress que apontam pra ele
 
 opções:
@@ -138,6 +139,19 @@ export function noteFor(pod: Pod): string {
   return "";
 }
 
+/** Comando que detalha um item da lista no mesmo cluster e namespace da varredura. */
+export function followUp(args: Args): string {
+  return [
+    "wimps",
+    args.kind === "service" && "svc",
+    "<nome>",
+    args.allNamespaces ? "-n <namespace>" : args.namespace && `-n ${args.namespace}`,
+    args.context && `--context ${args.context}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 async function scan(t: Target, args: Args): Promise<number> {
   const pods = await listPods(t, args.allNamespaces);
   const sad = pods
@@ -169,9 +183,29 @@ async function scan(t: Target, args: Args): Promise<number> {
           phase: r.pod.status.phase ?? "?",
           note: noteFor(r.pod),
         })),
+        "pod",
+        followUp(args),
       ),
     );
   }
+  return sad.some((r) => r.score >= 50) ? 2 : sad.length ? 1 : 0;
+}
+
+async function scanSvc(t: Target, args: Args): Promise<number> {
+  const sad = await scanServices(t, { allNamespaces: args.allNamespaces, selector: args.selector });
+  console.log(
+    args.json
+      ? JSON.stringify(sad, null, 2)
+      : renderList(
+          sad.map((r) => ({
+            name: args.allNamespaces ? `${r.namespace}/${r.name}` : r.name,
+            phase: r.type,
+            note: r.note,
+          })),
+          "service",
+          followUp(args),
+        ),
+  );
   return sad.some((r) => r.score >= 50) ? 2 : sad.length ? 1 : 0;
 }
 
@@ -224,7 +258,7 @@ async function main(): Promise<number> {
   };
 
   if (args.kind === "service") {
-    if (!args.query) throw new Error("informe o nome do Service: wimps svc <nome>");
+    if (!args.query) return scanSvc(target, args);
     const service = await resolveService(args.query, target);
     const snap = await collectService(service, target);
     const findings = analyzeService(snap);

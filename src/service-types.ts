@@ -23,7 +23,7 @@ export interface Service {
 }
 
 export interface EndpointSlice {
-  metadata: { name: string; namespace: string };
+  metadata: { name: string; namespace: string; labels?: Record<string, string> };
   addressType?: string;
   endpoints?: {
     addresses?: string[];

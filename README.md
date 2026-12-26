@@ -88,6 +88,7 @@ bun run src/index.ts scan            # escaneia o namespace: quem está triste?
 bun run src/index.ts api             # diagnostica (aceita prefixo do nome)
 bun run src/index.ts -l app=api      # o pod mais triste que bate no selector
 bun run src/index.ts -A              # varre todos os namespaces
+bun run src/index.ts svc             # quais Services estão sem endpoint pronto?
 bun run src/index.ts svc api         # Service + endpoints + Ingress que apontam pra ele
 bun run src/index.ts --from pod.json # analisa um snapshot salvo, sem cluster
 bun run src/index.ts --help          # lista as opções e os exit codes
@@ -112,7 +113,7 @@ wimps -n apps api
 | `--tail <n>` | linhas de log por container (padrão 50) |
 | `--readonly` | na TUI, desliga tudo que muda o cluster |
 | `--no-logs` | pula os logs (mais rápido, menos evidência) |
-| `--json` | saída JSON: `{findings, snapshot}` no diagnóstico; no scan do namespace, a lista de pods tristes |
+| `--json` | saída JSON: `{findings, snapshot}` no diagnóstico; no scan do namespace, a lista de pods (ou de Services, em `svc`) tristes |
 
 ### Exit codes
 
@@ -144,6 +145,15 @@ Serve para script: `wimps api || alerta`.
 | `evicted` | pod despejado | qual pressão do nó causou |
 | `stuck-terminating` | `deletionTimestamp` | culpa o finalizer pendente ou o SIGTERM ignorado |
 | `no-resources` | sem requests/limits | higiene (severidade `info`) |
+
+### `wimps svc`: quais Services estão sem endpoint?
+
+Sem nome, `svc` cruza todos os Services com as EndpointSlices do namespace (ou do cluster, com `-A`)
+e lista só os tristes: nenhum endpoint pronto (exit `2`), parte das réplicas fora ou `LoadBalancer`
+sem IP (exit `1`). Service sem selector e `ExternalName` ficam de fora. `-l` filtra pelos labels do
+próprio Service.
+
+![wimps svc listando os Services sem endpoint pronto](docs/evidence/svc-scan-after.png)
 
 ### `wimps svc <nome>` — a camada seguinte
 
