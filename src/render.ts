@@ -21,6 +21,35 @@ const MARK: Record<Severity, (s: string) => string> = {
 
 const ICON: Record<Severity, string> = { critical: "✖", warn: "▲", info: "•" };
 
+/** Prefixo dos comandos sugeridos: sem o `--context` usado, eles iriam para o cluster do contexto atual. */
+const kubectlIn = (namespace: string, context: string | undefined) =>
+  `kubectl ${context ? `--context ${shellArg(context)} ` : ""}-n ${namespace}`;
+
+/** Nome de contexto é livre no kubeconfig: com espaço ou `$`, o comando copiado quebraria. */
+const shellArg = (s: string) => (/^[\w.:/@=-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+
+/** `--previous` só existe para container que já reiniciou; nos outros o kubectl devolve erro. */
+function logSteps(pod: PodSnapshot["pod"], kubectl: string): string[] {
+  // Quem está fora do ar primeiro, e a app antes dos init containers: só três cabem na tela.
+  const statuses = [
+    ...(pod.status.containerStatuses ?? []),
+    ...(pod.status.initContainerStatuses ?? []),
+  ].sort((a, b) => Number(a.ready !== false) - Number(b.ready !== false));
+  const many = (pod.spec.initContainers ?? []).length + (pod.spec.containers ?? []).length > 1;
+  const sad = statuses.filter((s) => s.ready === false || (s.restartCount ?? 0) > 0);
+  // Sem ninguém triste, o log atual do primeiro container serve de ponto de partida.
+  return (sad.length ? sad : statuses.slice(0, 1))
+    // Sem nunca ter rodado (imagem, config), não há log nenhum para buscar.
+    .filter((s) => s.state?.running || s.state?.terminated || (s.restartCount ?? 0) > 0)
+    .slice(0, 3)
+    .map(
+      (s) =>
+        `${kubectl} logs ${pod.metadata.name}${many ? ` -c ${s.name}` : ""}${
+          (s.restartCount ?? 0) > 0 ? " --previous" : ""
+        } --tail=200`,
+    );
+}
+
 function age(iso: string | undefined): string {
   if (!iso) return "?";
   const ms = Date.now() - new Date(iso).getTime();
@@ -34,7 +63,7 @@ function age(iso: string | undefined): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-export function render(snap: PodSnapshot, findings: Finding[]): string {
+export function render(snap: PodSnapshot, findings: Finding[], context?: string): string {
   const { pod } = snap;
   const statuses = [
     ...(pod.status.initContainerStatuses ?? []),
@@ -84,16 +113,20 @@ export function render(snap: PodSnapshot, findings: Finding[]): string {
     out.push("");
   }
 
-  const ns = pod.metadata.namespace;
+  const kubectl = kubectlIn(pod.metadata.namespace, context);
   const name = pod.metadata.name;
   out.push(dim("  próximos passos:"));
-  out.push(dim(`    kubectl -n ${ns} describe pod ${name}`));
-  out.push(dim(`    kubectl -n ${ns} logs ${name} --previous --tail=200`));
+  out.push(dim(`    ${kubectl} describe pod ${name}`));
+  out.push(...logSteps(pod, kubectl).map((c) => dim(`    ${c}`)));
   out.push("");
   return out.join("\n");
 }
 
-export function renderService(snap: ServiceSnapshot, findings: Finding[]): string {
+export function renderService(
+  snap: ServiceSnapshot,
+  findings: Finding[],
+  context?: string,
+): string {
   const { service } = snap;
   const ready = readyAddresses(snap.endpointSlices);
   const ports = (service.spec.ports ?? [])
@@ -136,10 +169,10 @@ export function renderService(snap: ServiceSnapshot, findings: Finding[]): strin
     out.push("");
   }
 
-  const ns = service.metadata.namespace;
+  const kubectl = kubectlIn(service.metadata.namespace, context);
   out.push(dim("  próximos passos:"));
-  out.push(dim(`    kubectl -n ${ns} get endpointslices -l kubernetes.io/service-name=${service.metadata.name}`));
-  out.push(dim(`    kubectl -n ${ns} describe svc ${service.metadata.name}`));
+  out.push(dim(`    ${kubectl} get endpointslices -l kubernetes.io/service-name=${service.metadata.name}`));
+  out.push(dim(`    ${kubectl} describe svc ${service.metadata.name}`));
   out.push("");
   return out.join("\n");
 }
